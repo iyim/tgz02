@@ -24,6 +24,7 @@
 #include "skill_registry.h"     /* T9-29 P0：统一技能注册表（默认关） */
 #include "skill_manifest.h"
 #include "skill_ownership.h"    /* T9-29 P1：归属表 / 租约 / 回执（默认关） */
+#include "music_argv.h"         /* T9-30：音乐命令参数拼装（带容量检查） */
 #include "alarm_skill.h"
 #include "t7_dup.h"
 #include "talk_tap.h"
@@ -132,6 +133,8 @@ typedef struct {
     own_ctx      own;                    /* T9-29 P1：归属表上下文（默认 inactive） */
     int          own_on;                 /* 1 = 归属表已生效，执行前要过 own_can_exec */
     unsigned long own_gate_skip;         /* 因闸门拒绝而没有执行本地技能的条数 */
+    char         pend_refusal[96];       /* T9-30：闸门拒绝时要**说出来**的一句话（防空） */
+    int          pend_silent;            /* T9-30：Hook 明确 pass 时静默丢弃（避免与原厂双答） */
     t8_dev_ctx   dev;                    /* T8-14.2：device.status 的数据源路径 */
     /* T8-14.1：本轮 pend 由哪个技能执行（0 = 走 Provider）。放在 pend 之外是因为它
      * 必须跨 Provider 重试保留：重试的是"同一件事"，不是"换一条路重新问模型"。 */
@@ -2011,24 +2014,14 @@ static void aiw_write_listen_hold(t6b_worker *w, int hold_ms, long long now_ms);
  */
 static int t9_music_am(const char *cmd, const char *arg)
 {
-    const char *argv[12];
-    int n = 0;
+    const char *argv[T9_MUSIC_ARGV_MAX];
+    int n = t9_music_build_argv(cmd, arg, argv, T9_MUSIC_ARGV_MAX);
 
-    argv[n++] = "am";
-    argv[n++] = "start-foreground-service";
-    argv[n++] = "-n";
-    argv[n++] = "com.tgz02.voice/.MusicService";
-    argv[n++] = "-a";
-    argv[n++] = "com.tgz02.voice.action.MUSIC_CMD";
-    argv[n++] = "--es";
-    argv[n++] = "cmd";
-    argv[n++] = cmd;
-    if (arg != NULL && arg[0] != '\0') {
-        argv[n++] = "--es";
-        argv[n++] = "arg";
-        argv[n++] = arg;
+    if (n < 0) {
+        always("music: argv build FAILED (cmd=%s arg=%s)", cmd != NULL ? cmd : "-",
+               (arg != NULL && arg[0] != '\0') ? arg : "-");
+        return -1;
     }
-    argv[n] = NULL;
     return (wu_spawn("/system/bin/am", argv) > 0) ? 0 : -1;
 }
 
@@ -2482,7 +2475,34 @@ static int provider_attempt(t6b_worker *w)
 
     w->pend_attempts++;
 
-    if (w->pend_skill_id != 0) {
+    if (w->pend_silent) {
+        /* T9-30：Hook 明确 pass（原厂会回答），而归属表说归 local —— 两侧不一致。
+         * 这种情况下"说什么都是双答"，所以整条丢掉，只留一条错误级日志。 */
+        int cr;
+
+        always("ownership: event=%s dropped (hook passed; speaking would double-answer)",
+               w->pend.event_id);
+        (void)sc_on_request_result(&w->sc, w->pend.event_id, 1, wu_now_ms());
+        cr = commit_event(w);
+        if (cr == -2) return -4;
+        if (cr != 0) return -3;
+        return 0;
+    }
+
+    if (w->pend_refusal[0] != '\0') {
+        /* T9-30：归属闸门拒绝了本地执行，且该意图归 local —— Hook 可能已经把原厂 NLU 丢了。
+         * 这时唯一能保证"用户不是被静默无视"的办法就是**我们自己说一句**。
+         * 走的是同一条 TTS 队列（幂等 + 偏移提交语义完全复用），不新开播报通道。 */
+        memset(&rep, 0, sizeof(rep));
+        snprintf(rep.text, sizeof(rep.text), "%s", w->pend_refusal);
+        rep.text_bytes = (int)strlen(rep.text);
+        rep.status = T6B_P_OK;
+        rep.code = 0;
+        rep.latency_ms = 0;
+        nmsg = 0;
+        always("ownership refusal to be spoken: event=%s reply_bytes=%d",
+               w->pend.event_id, rep.text_bytes);
+    } else if (w->pend_skill_id != 0) {
         /*
          * T8-14.1：本轮是自有技能请求 —— 不请求模型。
          * 执行前先做"这句话是不是已经说过了"的持久化探测：命中就直接终结并推进消费，
@@ -3053,6 +3073,20 @@ static int skill_claim_id(const t6b_worker *w, const char *session, const ir_res
     return (int)req.id;
 }
 
+/* T9-30：这条意图要不要交给原厂（并写放行标记）。
+ * 归属表生效时以 owner 为准（factory 才放行）；否则完全沿用旧逻辑，行为与 T9-26 一致。
+ * 注意：Shadow 模式（reg_active 但没有 ownership）必须走旧逻辑 —— Shadow 的定义是不改行为。 */
+static int aiw_route_to_factory(t6b_worker *w, ir_intent it, int classified)
+{
+    if (!classified) return 0;
+    if (w->own_on && w->own.active) {
+        const char *id = NULL;
+
+        return (sk_registry_owner_of_intent(&w->reg, it, &id) == SK_OWN_FACTORY);
+    }
+    return w->cfg.route_native && route_intent_enabled(w, it);
+}
+
 static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
 {
     t6b_utt *slot;
@@ -3073,6 +3107,8 @@ static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
 
     /* ---- T8-14.1：自有技能优先（只在显式开启且技能已注册时接管） ---- */
     memset(&sk_req, 0, sizeof(sk_req));
+    w->pend_refusal[0] = '\0';           /* T9-30：新事件先清掉上一条的拒绝话术 */
+    w->pend_silent = 0;
     classified = ir_classify(slot->text, &ir);
     sk_id = skill_claim_id(w, slot->session, &ir, classified, &sk_req);
 
@@ -3083,12 +3119,31 @@ static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
         const char *why = NULL;
         long long oms = wu_now_ms();
 
-        if (!own_can_exec(&w->own, slot->session, slot->text, oms, &why)) {
+        if (!own_can_exec(&w->own, slot->event_id, oms, &why)) {
+            const char *rid = NULL;
+            sk_owner ow = sk_registry_owner_of_intent(&w->reg, ir.intent, &rid);
+
             w->own_gate_skip++;
-            always("ownership GATE: event=%s skill=%s rejected (%s) -> not executing locally "
-                   "(owner stays with factory/ai; nothing is spoken twice)",
-                   slot->event_id, t8_skill_name((t8_skill_id)sk_id), why != NULL ? why : "?");
             sk_id = 0;
+            if (why != NULL && strcmp(why, "pass") == 0) {
+                /* 表说归 local，Hook 却说 pass —— 两侧表不一致。保持"不双答"：
+                 * 整条丢掉（原厂那边会回答），并把这件事记成错误级别日志。 */
+                w->pend_silent = 1;
+                always("ownership INCONSISTENT: event=%s owner=local but hook PASSED "
+                       "(table mismatch?) -> dropping the event to avoid a double answer",
+                       slot->event_id);
+            } else if (ow == SK_OWN_LOCAL) {
+                /* 关键：归属是 local 意味着 Hook 很可能已经 TAKE（原厂 NLU 已丢）。
+                 * 我们这时不执行，就必须自己说一句 —— 否则就是静默丢指令（T9-30 §P1.6）。 */
+                snprintf(w->pend_refusal, sizeof(w->pend_refusal),
+                         "这个功能现在还没准备好，我暂时做不了，稍后再试");
+                always("ownership GATE: event=%s rejected (%s) -> SPEAKING a refusal "
+                       "(hook may have already dropped the factory NLU; silence is not allowed)",
+                       slot->event_id, why != NULL ? why : "?");
+            } else {
+                always("ownership GATE: event=%s rejected (%s) -> fell through to %s",
+                       slot->event_id, why != NULL ? why : "?", sk_owner_name(ow));
+            }
         }
     }
     /* T9-25：音乐技能没接管（开关关掉 / 没注册）时，把 IR_MUSIC 退回 IR_MEDIA。
@@ -3142,8 +3197,7 @@ static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
     }
 
     /* ---- T7-05 ①：完整 utterance 到手，先看能不能交给原厂 ---- */
-    if (sk_id == 0 && w->cfg.route_native && classified &&
-        route_intent_enabled(w, ir.intent)) {
+    if (sk_id == 0 && aiw_route_to_factory(w, ir.intent, classified)) {
         /* T7-05-R1 ①：识别到意图 != 参数完整。
          * "音量调到百分之" 这种（数量被 ASR 截断）不允许写放行标记，否则原厂会按
          * 自己的理解把音量设成 100。改成交给模型澄清，并且**不**记入 last_native_text，
@@ -5080,11 +5134,11 @@ int main(int argc, char **argv)
         }
         else if (strcmp(a, "--self-test-token") == 0) {
             /* T9-29 P1：打印一条语音的决策令牌（调试/联调用，与 Hook 同一份实现）。
-             * 用法：ai_worker --self-test-token <session> <text> <gen> */
+             * 用法：ai_worker --self-test-token <event_id> <gen> */
             char tok[OWN_TOK_MAX];
 
-            if (i + 3 >= argc) goto bad;
-            if (own_token(argv[i + 1], argv[i + 2], atoll(argv[i + 3]), tok, sizeof(tok)) != 0) {
+            if (i + 2 >= argc) goto bad;
+            if (own_token(argv[i + 1], atoll(argv[i + 2]), tok, sizeof(tok)) != 0) {
                 printf("token=FAILED\n");
                 return 2;
             }

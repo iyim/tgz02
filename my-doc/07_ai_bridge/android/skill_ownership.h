@@ -55,7 +55,7 @@ typedef struct {
     long long ack_gen;
     unsigned long ack_hash;
     int  ack_decision_count;
-    char ack_tok[OWN_DEC_MAX][OWN_TOK_MAX];
+    char ack_evid[OWN_DEC_MAX][OWN_EVID_MAX];
     char ack_dec[OWN_DEC_MAX][8];
 
     /* 观测 */
@@ -80,7 +80,7 @@ int  own_read_ack(own_ctx *c, long long now_ms);
 /* 执行本地技能前的闸门（对应 T9_28 的 C2/C3/C4 与决策令牌校验）。
  * 返回 1 = 允许执行；0 = 不允许，*why 给出短原因（"lease" / "no-ack" / "ack-stale" /
  *   "ack-gen" / "ack-build" / "ack-hash" / "tok"）。 */
-int  own_can_exec(own_ctx *c, const char *session, const char *text,
+int  own_can_exec(own_ctx *c, const char *event_id,
                   long long now_ms, const char **why);
 
 /* 停用（配置关闭 / 初始化失败 / 运行期放弃）：不删表，只把自己标成不可用 */

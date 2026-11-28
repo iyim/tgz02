@@ -60,6 +60,8 @@ $Targets = @(
                  (Join-Path $Here "nlu_patch.c"),
                  (Join-Path $Here "intent_route.c"),
                  (Join-Path $Here "echo_filter.c"),
+                 (Join-Path $Here "own_token.c"),
+                 (Join-Path $HookDir "ownership_rx.c"),
                  "-llog")
     }
 )

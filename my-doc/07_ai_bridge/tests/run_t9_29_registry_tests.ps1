@@ -48,7 +48,7 @@ $LibSrc = @(
     "worker_util.c", "event_reader.c", "consumer_state.c", "seq_gap.c", "conv_context.c",
     "worker_conf.c", "worker_status.c", "echo_filter.c", "intent_route.c", "utterance_gate.c",
     "conv_session.c", "t7_dup.c", "session_ctrl.c", "skill_dispatch.c", "dead_letter.c",
-    "skill_registry.c", "skill_manifest.c", "skill_ownership.c", "own_token.c",
+    "skill_registry.c", "skill_manifest.c", "skill_ownership.c", "own_token.c", "music_argv.c",
     "provider.c", "mock_provider.c", "deepseek_provider.c", "talk_tap.c", "tg_inbox.c",
     "ui_events.c", "alarm_skill.c", "tg_http.c", "model_provider.c", "model_cfg.c",
     "model_json.c", "doubao_provider.c", "openai_provider.c", "qwen_provider.c", "model_call.c"
@@ -243,8 +243,9 @@ function Get-OwnToken([string]$session, [string]$text, [long]$gen) {
     if ($hex.Length -gt 8) { $hex = $hex.Substring($hex.Length - 8) }
     return $hex.PadLeft(8, "0")
 }
-# ---------------------------------------------------------------- case D/E: ownership gate
-function Invoke-OwnershipCase([string]$name, [string]$session, [string]$eid, [bool]$writeAck) {
+# ---------------------------------------------------------------- ownership cases (D/E/F)
+function Invoke-OwnershipCase([string]$name, [string]$session, [string[]]$eventIds,
+                              [string]$ackFor) {
     $conf = $Common + @("skill_registry_enabled=1", "skill_registry_shadow=1",
                         "skill_ownership_enabled=1",
                         ("ownership_dir=" + (Join-Path $E2e "$name\own")))
@@ -261,48 +262,57 @@ function Invoke-OwnershipCase([string]$name, [string]$session, [string]$eid, [bo
                        "--tts-queue-dir", (Join-Path $dir "tts"),
                        "--gate", "0", "--poll-ms", "20", "--status-every-ms", "100",
                        "--idle-exit-ms", "4000", "--max-runtime-ms", "15000")
-    # 必须等过 not_before（1500ms 延迟生效），否则闸门以 lease 拒绝，测不到 ack 分支
+    # 过 not_before（1500ms 延迟生效），否则闸门以 lease 拒绝，测不到 ack 分支
     Start-Sleep -Milliseconds 1900
     $tablePath = Join-Path $dir "own\ownership.json"
-    if ($writeAck -and (Test-Path $tablePath)) {
+    if ($ackFor -ne "" -and (Test-Path $tablePath)) {
         $tbl = Get-Content $tablePath -Raw | ConvertFrom-Json
-        $tok = Get-OwnToken $session $TimeText ([long]$tbl.gen)
         $ack = @{ v = 1; proto = 2; gen = $tbl.gen; state = "active"; build = "";
                   rules_hash = $tbl.rules_hash; boot_ms = $tbl.boot_ms;
-                  decisions = @(@{ tok = $tok; d = "take"; t = $tbl.boot_ms }) } |
+                  decisions = @(@{ e = $ackFor; d = "take"; t = $tbl.boot_ms }) } |
                ConvertTo-Json -Compress -Depth 6
         [IO.File]::WriteAllText((Join-Path $dir "own\ownership.ack.json"), $ack,
                                 (New-Object Text.UTF8Encoding($false)))
-        Log ("  ack: gen=" + $tbl.gen + " tok=" + $tok + " hash=" + $tbl.rules_hash)
+        Log ("  ack: evid=" + $ackFor + " gen=" + $tbl.gen)
+    }
+    $lines = @()
+    for ($i = 0; $i -lt $eventIds.Count; $i++) {
+        $lines += (New-Event ($i + 1) $eventIds[$i] $TimeText $session)
     }
     [IO.File]::AppendAllText((Join-Path $dir "work\events.jsonl"),
-        ((New-Event 1 $eid $TimeText $session) + "`n"), (New-Object Text.UTF8Encoding($false)))
-    $proc.WaitForExit(12000) | Out-Null
+        (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
+    $proc.WaitForExit(14000) | Out-Null
     $out = ((Get-Content (Join-Path $dir "w.out") -Raw -ErrorAction SilentlyContinue) +
             (Get-Content (Join-Path $dir "w.err") -Raw -ErrorAction SilentlyContinue))
     $ErrorActionPreference = $prev
-    ($out -split "`r?`n" | Where-Object { $_ -match 'ownership|route=|skill ok' } |
-        Select-Object -First 12) | ForEach-Object { Log ("  | " + $_) }
+    ($out -split "`r?`n" | Where-Object { $_ -match 'ownership|route=|skill ok|refusal' } |
+        Select-Object -First 16) | ForEach-Object { Log ("  | " + $_) }
     return @{ dir = $dir; out = $out }
 }
 
 Log ""
-Log "# --- case D: ownership ON but no hook ack -> local skill must NOT execute ---"
-$D = Invoke-OwnershipCase "D_noack" "s-d" "e-d-1" $false
+Log "# --- case D: ownership ON, no ack -> refuse locally AND speak (never silent) ---"
+$D = Invoke-OwnershipCase "D_noack" "s-d" @("e-d-1") ""
 Check ($D.out -match 'ownership: ACTIVE gen=') "D: ownership table written"
-Check (Test-Path (Join-Path $D.dir "own\ownership.json")) "D: ownership.json exists"
-Check ($D.out -match 'ownership GATE: event=e-d-1 skill=time\.query rejected \(no-ack\)') `
-    "D: gate rejects without ack"
+Check ($D.out -match 'ownership GATE: event=e-d-1 rejected \(no-ack\)') "D: gate rejects without ack"
+Check ($D.out -match 'SPEAKING a refusal') "D: worker speaks instead of staying silent"
 Check (-not ($D.out -match 'route=skill skill=time\.query')) "D: local skill NOT executed"
-Check ((Count-Queue $D.dir) -eq 0) "D: nothing queued locally (no double answer)"
-Check ($D.out -match 'route=native intent=time') "D: fell through to the factory (I2: not silent)"
+Check ((Count-Queue $D.dir) -eq 1) "D: exactly one spoken line (the refusal)"
 
 Log ""
-Log "# --- case E: ownership ON + matching ack (take token) -> execute ---"
-$E = Invoke-OwnershipCase "E_ack" "s-e" "e-e-1" $true
-Check (-not ($E.out -match 'ownership GATE')) "E: gate did NOT reject (ack + token match)"
+Log "# --- case E: ownership ON + ack for THIS event id -> execute ---"
+$E = Invoke-OwnershipCase "E_ack" "s-e" @("e-e-1") "e-e-1"
+Check (-not ($E.out -match 'ownership GATE')) "E: gate did NOT reject"
 Check ($E.out -match 'route=skill skill=time\.query') "E: local skill executed"
 Check ((Count-Queue $E.dir) -eq 1) "E: exactly one TTS item queued"
+
+Log ""
+Log "# --- case F: ack for another event id -> refuse the second one only ---"
+$F = Invoke-OwnershipCase "F_evid" "s-f" @("e-f-1", "e-f-2") "e-f-1"
+Check ($F.out -match 'route=skill skill=time\.query event=e-f-1') "F: first event executed"
+Check ($F.out -match 'ownership GATE: event=e-f-2 rejected \(evid\)') `
+    "F: second event with the same text is NOT authorised by the first event's ack"
+Check ((Count-Queue $F.dir) -eq 2) "F: one skill reply + one refusal"
 # ---------------------------------------------------------------- summary
 Log ""
 Log ("# result: PASS " + $script:Pass + "  FAIL " + $script:Fail)

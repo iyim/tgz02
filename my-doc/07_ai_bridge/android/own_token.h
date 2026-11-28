@@ -1,28 +1,27 @@
 /*
- * own_token.h -- T9-29 (P1)：决策令牌（Worker 与 Hook 共用同一份实现）
+ * own_token.h -- T9-30：事件令牌（Worker 与 Hook 共用同一份实现）
  *
- * 为什么需要它：
- *   "Worker 认为 Hook 会 TAKE" 不等于"Hook 对这一条真的 TAKE 了"。
- *   审查意见 §二 明确要求 event_id + gen + decision 的关联验证。
- *   桥接端生成 event_id，Hook 侧看不到它，所以令牌用 Hook 和 Worker **都有**的三样东西算：
- *     session_id + 原始文本（截到 511B，与 tg_wire 的发送上限一致）+ gen
+ * 为什么不再用 session+text：
+ *   T9-29 用 (session + 文本 + gen) 做关联，同一会话连说两遍同一句话会得到同一个令牌，
+ *   无法证明"这条回执属于这一次事件"。审查意见要求必须绑真实 event_id。
  *
- * 铁律：两侧必须字节级一致。所以这个函数只有一份实现，编进两个二进制（同 intent_route.c）。
- * 任何归一化（去语气词/转小写）都**不许**在这里做 —— 两侧归一化时机不同会立刻失配。
+ * 现在的定义（两侧唯一实现，编进两个二进制）：
+ *   token = fnv1a64(event_id || 0x1f || gen) 取低 32 位，8 位小写 hex
+ *
+ * event_id 由 Hook 在入队时生成（"t6-<pid>-<sid>-g<seq>"），随 asr_final 帧送到桥接端，
+ * Worker 在事件里读到的是同一个字符串 —— 所以两侧天然对齐，不需要文本参与。
+ *
+ * 仍然保留 gen：同一 event_id 在不同代次下被视为不同事件（防"旧回执被新表复用"）。
  */
 #ifndef T9_29_OWN_TOKEN_H
 #define T9_29_OWN_TOKEN_H
 
 #include <stddef.h>
 
-#define OWN_TOK_MAX 9      /* 8 hex + NUL */
+#define OWN_TOK_MAX   9        /* 8 hex + NUL */
+#define OWN_EVID_MAX  48
 
-/* 文本参与哈希的字节上限（与 hook_agent/tg_wire.h 的 TG_MAX_TEXT_BYTES 对齐） */
-#define OWN_TOK_TEXT_CAP 511
-
-/* 计算令牌：fnv1a64(session || 0x1f || text[0..min(len,511)] || 0x1f || gen)
- * 输出 8 位小写 hex + NUL。out 容量需 >= OWN_TOK_MAX。 */
-int  own_token(const char *session, const char *text, long long gen,
-               char *out, size_t cap);
+/* 计算令牌。event_id 为空返回 -1；out 容量需 >= OWN_TOK_MAX。 */
+int  own_token(const char *event_id, long long gen, char *out, size_t cap);
 
 #endif /* T9_29_OWN_TOKEN_H */

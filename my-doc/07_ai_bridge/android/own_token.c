@@ -1,7 +1,7 @@
 /*
- * own_token.c -- T9-29 (P1)：决策令牌（唯一实现，编进 worker 与 libtg_hook.so）
+ * own_token.c -- T9-30：事件令牌（唯一实现，编进 ai_worker 与 libtg_hook.so）
  *
- * 只依赖标准 C，不依赖 worker_util（hook 侧不链接 worker_util，避免把整套文件 I/O 拖进 :core）。
+ * 只依赖标准 C：hook 侧不链接 worker_util，避免把整套文件 I/O 拖进 :core。
  */
 #include "own_token.h"
 
@@ -22,24 +22,18 @@ static unsigned long long tok_update(unsigned long long h, const void *data, siz
     return h;
 }
 
-int own_token(const char *session, const char *text, long long gen, char *out, size_t cap)
+int own_token(const char *event_id, long long gen, char *out, size_t cap)
 {
     unsigned long long h = TOK_SEED;
     char g[32];
-    const char *s = (session != NULL) ? session : "";
-    const char *t = (text != NULL) ? text : "";
-    size_t tn = strlen(t);
     char sep = 0x1f;
     int n;
 
+    if (event_id == NULL || event_id[0] == '\0') return -1;
     if (out == NULL || cap < OWN_TOK_MAX) return -1;
-    if (tn > OWN_TOK_TEXT_CAP) tn = OWN_TOK_TEXT_CAP;
 
-    h = tok_update(h, s, strlen(s));
+    h = tok_update(h, event_id, strlen(event_id));
     h = tok_update(h, &sep, 1);
-    h = tok_update(h, t, tn);
-    h = tok_update(h, &sep, 1);
-
     n = snprintf(g, sizeof(g), "%lld", gen);
     if (n > 0) h = tok_update(h, g, (size_t)n);
 

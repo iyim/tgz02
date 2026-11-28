@@ -250,15 +250,15 @@ static void own_parse_ack(own_ctx *c, const char *buf, size_t len)
         } else if (strcmp(key, "decisions") == 0) {
             if (mj_arr_open(&j) == 0) {
                 while (mj_arr_next(&j) && c->ack_decision_count < OWN_DEC_MAX) {
-                    char tok[OWN_TOK_MAX] = "";
+                    char evid[OWN_EVID_MAX] = "";
                     char dec[8] = "";
 
                     if (mj_obj_open(&j) != 0) break;
                     while (mj_obj_next(&j, key, sizeof(key))) {
-                        if (strcmp(key, "tok") == 0) {
+                        if (strcmp(key, "e") == 0) {
                             size_t used = 0;
 
-                            if (mj_str_value(&j, tok, sizeof(tok), &used) != 0) tok[0] = '\0';
+                            if (mj_str_value(&j, evid, sizeof(evid), &used) != 0) evid[0] = '\0';
                         } else if (strcmp(key, "d") == 0) {
                             size_t used = 0;
 
@@ -268,7 +268,7 @@ static void own_parse_ack(own_ctx *c, const char *buf, size_t len)
                         }
                     }
                     i = c->ack_decision_count;
-                    snprintf(c->ack_tok[i], sizeof(c->ack_tok[i]), "%s", tok);
+                    snprintf(c->ack_evid[i], sizeof(c->ack_evid[i]), "%s", evid);
                     snprintf(c->ack_dec[i], sizeof(c->ack_dec[i]), "%s", dec);
                     c->ack_decision_count++;
                 }
@@ -320,10 +320,8 @@ int own_read_ack(own_ctx *c, long long now_ms)
     return 1;
 }
 
-int own_can_exec(own_ctx *c, const char *session, const char *text,
-                 long long now_ms, const char **why)
+int own_can_exec(own_ctx *c, const char *event_id, long long now_ms, const char **why)
 {
-    char tok[OWN_TOK_MAX] = "";
     int i, found = 0;
 
     if (why != NULL) *why = "no";
@@ -343,17 +341,26 @@ int own_can_exec(own_ctx *c, const char *session, const char *text,
         if (why != NULL) *why = "no-ack";
         return 0;
     }
-    /* C1：这一条必须能在回执的决策环里找到 take（event 级关联验证） */
-    if (own_token(session, text, c->gen, tok, sizeof(tok)) != 0) {
-        if (why != NULL) *why = "tok";
+    /* C1：这一条 event_id 必须能在回执的决策环里找到 take（真正的 event 级关联）。
+     * 这里按 event_id 精确比对，不做任何文本/会话推断 —— 相同文本、不同事件必须分开。 */
+    if (event_id == NULL || event_id[0] == '\0') {
+        c->skipped_token++;
+        if (why != NULL) *why = "evid";
         return 0;
     }
     for (i = 0; i < c->ack_decision_count; i++) {
-        if (strcmp(c->ack_tok[i], tok) == 0 && strcmp(c->ack_dec[i], "take") == 0) { found = 1; break; }
+        if (strcmp(c->ack_evid[i], event_id) == 0) {
+            if (strcmp(c->ack_dec[i], "take") == 0) { found = 1; break; }
+            /* 回执里明确写了 pass：说明 Hook 放行给原厂了，原厂会回答。
+             * 此时我们既不能执行（会双答），也不该抢话（会造成两句）。 */
+            c->skipped_token++;
+            if (why != NULL) *why = "pass";
+            return 0;
+        }
     }
     if (!found) {
         c->skipped_token++;
-        if (why != NULL) *why = "tok";
+        if (why != NULL) *why = "evid";
         return 0;
     }
     c->execs++;

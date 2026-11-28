@@ -1,0 +1,27 @@
+# T9-30 device evidence (2026-11-29 07:56:24)
+
+## binaries in /system
+a6a6641d8921186f43864ecb5006b687  /system/tgz02/bin/ai_worker
+8339f0d1383b27f9027afd2cc99430a9  /system/tgz02/lib/libtg_hook.so
+
+## ownership dir + table + ack (hook handshake)
+=== /system hook ===
+8339f0d1383b27f9027afd2cc99430a9  /system/tgz02/lib/libtg_hook.so
+=== dir ===
+total 24
+-rw-r--r-- 1 root   system   2 2026-11-29 07:48 enable
+-rw------- 1 system system 113 2026-11-29 07:56 ownership.ack.json
+-rw-r--r-- 1 root   root   409 2026-11-29 07:56 ownership.json
+=== table ===
+{"v":1,"proto":2,"gen":4,"seq":45,"writer_pid":1723,"boot_ms":114267,"not_before_ms":24594,"exp_ms":121767,"heartbeat_ms":2000,"requires_hook_build":"","rules_hash":"cea6602f","mask":511,"owner":{"volume":"factory","weather":"factory","screen_off":"factory","time":"factory","screen_on":"factory","media":"factory","stop":"factory","exit":"factory","device_status":"local","alarm":"factory","music":"local"}}
+
+=== ack ===
+{"v":1,"proto":2,"gen":4,"state":"active","build":"dev","rules_hash":"cea6602f","boot_ms":115845,"decisions":[]}
+
+=== hook logcat (tgl) ===
+=== supervisor log ===
+inj| [inject] hook_status=0 hooked=1
+inj| [inject] stats=state=0 hooked=1 sender=1 spawns=1 seen=0 final=0 queued=0 sent=0 acked=0 dup=0 rejected=0 dropped=0 reconn=0 overflow=0 drop_empty=0 drop_utf8=0 drop_long=0 drop_control=0 conn_open=0 conn_fail=0 ack_timeout=0
+inj| [inject] RESULT ok pid=1037 already_mapped=0 check_only=0
+inj| [inject] detached (target thread resumed)
+2026-11-29 07:54:46.311 sup: inject end: pid=1037 exit=0 hooked=1 elapsed=670ms ok

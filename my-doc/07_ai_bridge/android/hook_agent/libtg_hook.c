@@ -59,6 +59,7 @@
 #include "nlu_takeover.h"
 #include "nlu_switch.h"     /* T8-05：安装状态与接管开关（正交、原子） */
 #include "nlu_patch.h"      /* T8-05：入口补丁事务（校验/回滚/机器码记录） */
+#include "ownership_rx.h"   /* T9-30：归属表读取 + 决策回执（默认关） */
 
 /* ------------------------------------------------------------------ 常量 */
 
@@ -622,6 +623,33 @@ static nls_state    g_nlu_sw;           /* T8-05：安装状态 + 接管开关�
 static np_patch     g_nlu_pp;           /* T8-05：入口补丁事务（含机器码记录） */
 static int          g_nlu_pp_ready;
 static int          g_nlu_orig_prot;    /* 入口页原始保护位（第一次改保护时缓存） */
+
+/* T9-30：归属表（默认关）。once 初始化 + 一把小锁保护决策环（onStream 可能多线程）。 */
+static own_rx       g_own;
+static pthread_once_t g_own_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t g_own_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void own_boot_once(void)
+{
+    own_rx_init(&g_own);
+    slog("ownership rx: enabled=%d build=%s table=%s ack=%s",
+         g_own.enabled, g_own.build,
+         g_own.table_path[0] != 0 ? g_own.table_path : "-",
+         g_own.ack_path[0] != 0 ? g_own.ack_path : "-");
+}
+
+/* t8_to_owner_fn：1 = 放行原厂；0 = 接管；-1 = 没意见（用 mask） */
+static int own_owner_cb(void *ctx, const char *intent)
+{
+    own_rx *o = (own_rx *)ctx;
+    int r;
+
+    pthread_mutex_lock(&g_own_lock);
+    r = own_rx_decide(o, intent, own_rx_now_ms());
+    pthread_mutex_unlock(&g_own_lock);
+    return r;
+}
+
 static int          g_nlu_prot_valid;
 
 /*
@@ -792,12 +820,16 @@ static int nlu_mode_now(void)
 }
 
 /* onStream(isFinished=1) 时登记会话归属；接管关闭时什么都不做 */
-static void nlu_note_final(int sid, const char *text)
+static void nlu_note_final(int sid, const char *text, const char *evid)
 {
     char key[24];
+    char intent[24];
     t8_to_why why = T8_TO_WHY_NONE;
     t8_to_decision d;
-    int mode = nlu_mode_now();
+    int mode;
+
+    pthread_once(&g_own_once, own_boot_once);   /* T9-30：归属表（默认关，关着时只读 env） */
+    mode = nlu_mode_now();
 
     if (mode == NLS_PASS) return;
     INC(g_nlu_final_seen);
@@ -808,9 +840,22 @@ static void nlu_note_final(int sid, const char *text)
     }
     if (sid > 0) snprintf(key, sizeof(key), "%d", sid);
     else key[0] = '\0';
-    d = t8_to_on_final(&g_to, key, text, wall_ms(), g_nlu_mask, &why);
+    intent[0] = '\0';
+    d = t8_to_on_final_owner(&g_to, key, text, wall_ms(), g_nlu_mask,
+                             own_owner_cb, &g_own, &why, intent, sizeof(intent));
     if (d == T8_TO_PASS) INC(g_nlu_final_pass);
     else if (d == T8_TO_TAKE_FAILCLOSED) INC(g_nlu_final_failclosed);
+
+    /* T9-30：把"这一条 event_id 的决策"写进回执。
+     * 这是 Worker 执行本地技能的唯一凭据：它必须能在回执里看到自己的 event_id + take。
+     * 未启用归属表时 own_rx_note 内部直接返回，不产生任何 I/O。 */
+    if (g_own.enabled && evid != NULL && evid[0] != '\0') {
+        long long now = own_rx_now_ms();
+
+        pthread_mutex_lock(&g_own_lock);
+        own_rx_note(&g_own, evid, intent, (d == T8_TO_PASS) ? 1 : 0, now);
+        pthread_mutex_unlock(&g_own_lock);
+    }
     /* TAKE / TAKE_UNREGISTERED 的计数在模块内部（marked / overflow），这里不重复计 */
 }
 
@@ -1839,7 +1884,7 @@ static void tg_onstream_cb(void *self, int sid, const char *text, unsigned int f
 
     /* T8-03：同一条 final 顺手登记会话归属（开关关闭时 nlu_note_final 直接返回）。
      * 只做一次规则判定 + 一次加锁写内存，不入队、不 I/O，不影响上面的转发路径。 */
-    nlu_note_final(sid, text);
+    nlu_note_final(sid, text, it.evid);
 }
 
 /* ------------------------------------------------------------- UDS 发送 */
@@ -2009,7 +2054,20 @@ static void *sender_main(void *arg)
         int attempt;
         int done = 0;
 
-        if (!q_pop(&it, 500)) continue;
+        if (!q_pop(&it, 500)) {
+            /* T9-30：没有语音时也维持归属表握手 —— Worker 写表后，Hook 在这里读表并回执，
+             * 这样"两侧是否同一代"在开机后几秒就能确认，不必等到有人说第一句话。 */
+            pthread_once(&g_own_once, own_boot_once);   /* 首次进入时读开关/路径 */
+            if (g_own.enabled) {
+                long long now = own_rx_now_ms();
+
+                pthread_mutex_lock(&g_own_lock);
+                (void)own_rx_refresh(&g_own, now);
+                (void)own_rx_flush(&g_own, now);
+                pthread_mutex_unlock(&g_own_lock);
+            }
+            continue;
+        }
 
         if (build_frame(&it, frame, sizeof(frame), &flen, err, sizeof(err)) != 0) {
             INC(g_dropped);

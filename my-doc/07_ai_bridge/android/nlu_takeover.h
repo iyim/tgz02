@@ -59,8 +59,12 @@ typedef enum {
     T8_TO_WHY_AI_INTENT_OFF = 3,  /* 命中了意图，但该意图当前未启用本地路由 */
     T8_TO_WHY_OVERFLOW = 4,       /* 应当接管，但槽位已满（容量耗尽） */
     T8_TO_WHY_FAILCLOSED = 5,     /* 接管已开启，但锁/状态不可用（异常降级） */
-    T8_TO_WHY_NO_SESSION = 6      /* 接管已开启，但会话 id 缺失，无法定界 */
+    T8_TO_WHY_NO_SESSION = 6,     /* 接管已开启，但会话 id 缺失，无法定界 */
+    T8_TO_WHY_OWNER_LOCAL = 7     /* T9-30：归属表说这个意图归 local/ai（明确接管） */
 } t8_to_why;
+
+/* T9-30：归属表回调。1 = factory（放行原厂）；0 = local/ai（接管）；-1 = 没有意见（用 mask） */
+typedef int (*t8_to_owner_fn)(void *ctx, const char *intent_name);
 
 typedef struct {
     int       used;
@@ -114,6 +118,19 @@ int  t8_to_enabled(const t8_to_state *st);
  */
 t8_to_decision t8_to_on_final(t8_to_state *st, const char *session, const char *text,
                               long long now_ms, int route_mask, t8_to_why *out_why);
+
+/*
+ * T9-30：带归属表回调的版本。owner_fn 返回
+ *   1  = 该意图归原厂 -> PASS（不看 mask）
+ *   0  = 该意图归 local/ai -> TAKE（不看 mask）
+ *  -1  = 没意见 -> 回落 route_mask 的老逻辑
+ * out_intent 回填命中的意图名（Hook 写决策回执要用），可为 NULL。
+ */
+t8_to_decision t8_to_on_final_owner(t8_to_state *st, const char *session, const char *text,
+                                    long long now_ms, int route_mask,
+                                    t8_to_owner_fn owner_fn, void *ctx,
+                                    t8_to_why *out_why,
+                                    char *out_intent, size_t out_intent_cap);
 
 /*
  * SessionDispatch::onNlpResult 时调用：1 = 丢弃（我方会话），0 = 放行原厂。

@@ -12,6 +12,7 @@
  */
 #include "nlu_takeover.h"
 #include "intent_route.h"
+#include <stdio.h>
 
 #include <string.h>
 
@@ -164,10 +165,20 @@ int t8_to_enabled(const t8_to_state *st)
 t8_to_decision t8_to_on_final(t8_to_state *st, const char *session, const char *text,
                               long long now_ms, int route_mask, t8_to_why *out_why)
 {
+    return t8_to_on_final_owner(st, session, text, now_ms, route_mask, NULL, NULL, out_why, NULL, 0);
+}
+
+t8_to_decision t8_to_on_final_owner(t8_to_state *st, const char *session, const char *text,
+                                    long long now_ms, int route_mask,
+                                    t8_to_owner_fn owner_fn, void *ctx,
+                                    t8_to_why *out_why,
+                                    char *out_intent, size_t out_intent_cap)
+{
     ir_result ir;
     t8_to_slot *s;
     int hit;
     int enabled;
+    int owned = -1;              /* T9-30：归属表意见（1=factory 0=local/ai -1=没意见） */
     t8_to_why why;
     t8_to_decision decision = T8_TO_PASS;
 
@@ -192,7 +203,15 @@ t8_to_decision t8_to_on_final(t8_to_state *st, const char *session, const char *
 
     memset(&ir, 0, sizeof(ir));
     hit = ir_classify(text, &ir);
-    enabled = (hit && (route_mask & ir_route_bit(ir.intent))) ? 1 : 0;
+    if (hit && out_intent != NULL && out_intent_cap > 0) {
+        snprintf(out_intent, out_intent_cap, "%s", ir_intent_name(ir.intent));
+    }
+    if (hit && owner_fn != NULL) owned = owner_fn(ctx, ir_intent_name(ir.intent));
+    /* T9-30：归属表优先。owned==1 -> PASS；owned==0 -> 明确 TAKE；
+     * owned==-1（未启用/表不可用）-> 沿用旧的 route_mask 逻辑，行为与 T9-26 一致。 */
+    if (owned == 1)      enabled = 1;
+    else if (owned == 0) enabled = 0;
+    else                 enabled = (hit && (route_mask & ir_route_bit(ir.intent))) ? 1 : 0;
 
     t8_lock(st);
     (void)t8_purge_locked(st, now_ms);
@@ -207,7 +226,8 @@ t8_to_decision t8_to_on_final(t8_to_state *st, const char *session, const char *
     }
 
     why = !hit ? T8_TO_WHY_AI
-        : (!enabled ? T8_TO_WHY_AI_INTENT_OFF : T8_TO_WHY_AI_INCOMPLETE);
+        : (owned == 0 ? T8_TO_WHY_OWNER_LOCAL
+                      : (!enabled ? T8_TO_WHY_AI_INTENT_OFF : T8_TO_WHY_AI_INCOMPLETE));
 
     s = t8_find_locked(st, session);
     if (s != NULL) {
@@ -355,6 +375,7 @@ const char *t8_to_why_name(t8_to_why why)
     case T8_TO_WHY_OVERFLOW:      return "overflow";
     case T8_TO_WHY_FAILCLOSED:    return "failclosed";
     case T8_TO_WHY_NO_SESSION:    return "no-session";
+    case T8_TO_WHY_OWNER_LOCAL:   return "owner-local";
     default:                      return "none";
     }
 }
