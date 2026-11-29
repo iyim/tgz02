@@ -84,7 +84,9 @@ public final class MusicService extends Service
     static final int MAX_VOLUME = 100;
 
     /** T9-41：解析失败时最多换几个候选（换的时候界面完全不动，避免"闪一下就换歌"） */
-    static final int RESOLVE_TRIES = 4;
+    static final int RESOLVE_TRIES = 6;
+    /** T9-44：本轮已确认取不到音源的 hash（同一批"贝乐虎儿歌"整片 status=2） */
+    private final java.util.LinkedHashSet<String> badHashes = new java.util.LinkedHashSet<String>();
 
     /* ------------------------------------------------------------------ state */
 
@@ -552,21 +554,23 @@ public final class MusicService extends Service
                     public void run() {
                         if (gen != generation) return;       /* superseded: drop */
                         if (got == null || got.url.length() == 0) {
-                            /* 这一首解析不出来：先换候选，界面一点都不动 */
+                            /* T9-44：后端对这个 hash 是**确定性**拒绝（upstream status=2，
+                             * 例如整片"贝乐虎儿歌"），同一首重试没有意义，直接换人。 */
                             Log.w(TAG, "resolve failed: index=" + at + " title=" + t.title()
+                                    + " singer=" + t.singer + " hash=" + t.hash
+                                    + " mix=" + t.mixSongId
                                     + " reason=" + (got == null ? "null" : got.reason)
                                     + " try=" + (attempt + 1) + "/" + RESOLVE_TRIES);
+                            noteBad(t);
                             if (attempt + 1 < RESOLVE_TRIES) {
-                                /* 同一首先重试一次（网络抖动 / 服务端偶尔不给 url），
-                                 * 再换候选 —— 否则一次抖动就会"跳过前面的歌"。 */
-                                if (attempt % 2 == 0) playAt(at, attempt + 1);
-                                else playAt(nextCandidateIndex(at), attempt + 1);
+                                playAt(nextCandidateIndex(at, t), attempt + 1);
                                 return;
                             }
                             resolving = false;
-                            errorText = "这几首都放不了，换个歌单调调";
+                            errorText = "这些歌取不到音源（版权/缓存），换个歌名或歌手试试";
                             Log.w(TAG, "resolve gave up after " + RESOLVE_TRIES
-                                    + " candidates (nothing was switched on screen)");
+                                    + " candidates (bad_hashes=" + badHashes.size()
+                                    + ", nothing was switched on screen)");
                             notifyUi();
                             return;
                         }
@@ -631,13 +635,46 @@ public final class MusicService extends Service
         return sb.toString();
     }
 
-    /** next candidate for a failed resolve: 队列顺序就是搜索相关度，随机播放不参与这里 */
-    private int nextCandidateIndex(int from)
+    /**
+     * T9-44: 下一个候选。顺序仍按搜索相关度，但会避开"已知取不到音源"的：
+     *   1) 优先换歌手（同一批"贝乐虎儿歌"整片 upstream status=2，换歌手才有救）；
+     *   2) 其次避开本轮已失败的 hash；
+     *   3) 都不行才按队列顺序下一个。
+     */
+    private int nextCandidateIndex(int from, Music.Track failed)
     {
         int n;
+        String badSinger = (failed == null || failed.singer == null) ? "" : failed.singer;
         synchronized (lock) { n = queue.size(); }
         if (n <= 1) return 0;
+
+        int firstOk = -1;
+        for (int step = 1; step < n; step++) {
+            int idx = (from + step) % n;
+            Music.Track cand = queue.get(idx);
+            if (cand == null) continue;
+            if (badHashes.contains(cand.hash)) continue;
+            if (firstOk < 0) firstOk = idx;
+            String sg = cand.singer == null ? "" : cand.singer;
+            if (!sg.equals(badSinger)) return idx;          /* 换歌手：优先 */
+        }
+        if (firstOk >= 0) return firstOk;
         return (from + 1) % n;
+    }
+
+    /** 记下这个 hash 取不到音源（本服务生命周期内有效，最多留 32 条） */
+    private void noteBad(Music.Track t)
+    {
+        if (t == null || t.hash == null || t.hash.length() == 0) return;
+        synchronized (lock) {
+            badHashes.add(t.hash);
+            while (badHashes.size() > 32) {
+                java.util.Iterator<String> it = badHashes.iterator();
+                if (!it.hasNext()) break;
+                it.next();
+                it.remove();
+            }
+        }
     }
 
     private void startPlayer(String url, int gen)

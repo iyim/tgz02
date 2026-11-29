@@ -1,0 +1,66 @@
+# T9-44 记录 -- "语音播放歌曲时提示好几首播放不了"
+
+设备 192.168.1.9:5555。APK 1.13.17 (versionCode 32) sha256 `c8473728…`。
+
+## 1. 日志现象（1.13.16，用户反馈时）
+
+```
+13:39:59 search q=儿歌 hits=30 pick=0 -> 小白兔白又白/贝乐虎儿歌
+13:40:00 resolve failed: index=0 小白兔白又白  reason=no playable url try=1/4
+13:40:00 resolve try #2: index=0 小白兔白又白          <- 同一首又试一次（浪费）
+13:40:00 resolve failed: index=0 小白兔白又白  reason=no playable url try=2/4
+13:40:00 resolve try #3: index=1 小兔子乖乖
+13:40:00 resolve failed: index=1 小兔子乖乖  reason=no playable url try=3/4
+13:40:01 resolve try #4: index=1 小兔子乖乖
+13:40:01 resolve failed: index=1 小兔子乖乖  reason=no playable url try=4/4
+13:40:01 resolve gave up after 4 candidates -> 界面提示"这几首都放不了"
+```
+
+4 次尝试里只有 **2 首真正不同的歌**，而且都属于同一个歌手"贝乐虎儿歌"。
+
+## 2. 到底是歌的问题还是我们的问题：后端原话
+
+直接从主机打后端（`/api/play`，与 App 同一个 base/token）：
+
+```
+小白兔白又白 贝乐虎儿歌  C5F5CF8B…  -> {"error":"no playable url",
+      "tried":[{"quality":"320","status":2,"resolved":"128"},{"quality":"128","status":2}],
+      "upstream":{"status":2, "trans_param":[]},
+      "hint":"免费账号通常只有 128k；蝰蛇/Hi-Res 需要对应会员"}
+虫儿飞      贝乐虎儿歌  5FCB4007…  -> {"error":"no playable url", ... status":2 ...}
+蓝精灵      儿歌多多    43B444CF…  -> {"url":"http://fs.youthandroid2.kugou.com/..."}
+卖报歌      儿歌多多    094D0ADD…  -> {"url":"http://fs.youthandroid2.kugou.com/..."}
+```
+
+结论：**上游对这些具体曲子返回 status=2（没有可播放音源）**，不是我们请求写错；
+而且同一批搜索结果里别的歌手的歌是能播的。降质到 320/128/64 都试过，仍然是 status=2。
+
+## 3. 本轮改动（1.13.17）
+
+1. **不再同一首重试**：这些 hash 是确定性拒绝，重试只多花 300 ms（原来 4 次尝试只覆盖 2 首）。
+   现在一次失败就换候选，最多 6 个候选。
+2. **优先换歌手**：`nextCandidateIndex(from, failed)` 先找"歌手不同且 hash 没失败过"的候选，
+   再退到"hash 没失败过"，最后才是顺序下一个；失败的 hash 记进 32 条的小集合（本服务生命周期）。
+3. **失败原因写全**：`resolve failed: index=.. title=.. singer=.. hash=.. mix=.. reason=.. try=n/6`。
+4. 全部候选都失败时的提示改成可操作的话：**"这些歌取不到音源（版权/缓存），换个歌名或歌手试试"**。
+
+## 4. 真机验证（1.13.17）
+
+```
+13:44:21 search q=儿歌 pick=0 小白兔白又白/贝乐虎儿歌
+13:44:21 resolve failed index=0 贝乐虎儿歌 status=2  try=1/6
+13:44:21 resolve try #2: index=2 蓝精灵（儿歌多多）   <- 直接换歌手
+13:44:21 track switch -> index=2 蓝精灵 -> playing 蓝精灵 dur=124056ms
+
+13:44:44 search q=小兔子乖乖 pick=1 儿歌多多
+13:44:44 resolve failed index=1（儿歌多多的这一版 status=2）
+13:44:44 resolve try #2: index=3 小兔子乖乖/宝宝巴士
+13:44:45 track switch -> index=3 -> playing 小兔子乖乖 dur=89575ms
+```
+
+一次失败 + 一次成功，不再出现"好几首都放不了"。
+
+## 5. 还剩下的（后端侧）
+
+贝乐虎儿歌那一批 hash 上游确实没有音源（status=2）。要彻底解决只能换音源/账号（后端），
+App 这边能做的就是把它们**安静地跳过**，并给出可操作提示 —— 本轮已经做到。
