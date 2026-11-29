@@ -1,0 +1,81 @@
+﻿# T9-47 取证：本 ROM 没有 MANAGE_UNKNOWN_APP_SOURCES 页面
+
+## 1) 崩在哪一步（用户截屏的堆栈原文）
+android.content.ActivityNotFoundException: No Activity found to handle Intent { act=android.settings.MANAGE_UNKNOWN_APP_SOURCES dat=package:bin.mt.plus }
+  at android.app.Instrumentation.checkStartActivityResult(Instrumentation.java:1937)
+  at bin.mt.plus.Main.startActivity(G6BJ:1284)
+
+## 2) 谁处理 com.android.settings.SETTINGS（ROM 是 YunOS TV 设置）
+1 activities found:
+  Activity #0:
+    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true
+    ActivityInfo:
+      name=com.android.settings.Settings
+      packageName=com.android.settings
+      processName=com.android.settings:SettingsProvider
+      enabled=true exported=true directBootAware=true
+      taskAffinity=com.android.settings targetActivity=null persistableMode=PERSIST_ROOT_ONLY
+      launchMode=2 flags=0x200 theme=0x7f0f000c
+      screenOrientation=2 configChanges=0xa3 softInputMode=0x0
+      lockTaskLaunchMode=LOCK_TASK_LAUNCH_MODE_DEFAULT
+      resizeMode=RESIZE_MODE_RESIZEABLE_VIA_SDK_VERSION
+      ApplicationInfo:
+        name=com.android.settings.SettingApplication
+        packageName=com.android.settings
+        labelRes=0x7f0e00f0 nonLocalizedLabel=null icon=0x0 banner=0x0
+        className=com.android.settings.SettingApplication
+        processName=com.android.settings
+        taskAffinity=com.android.settings
+        uid=1000 flags=0x38c8be45 privateFlags=0x1140 theme=0x7f0f00cb
+        requiresSmallestWidthDp=0 compatibleWidthLimitDp=0 largestWidthLimitDp=0
+        sourceDir=/system/app/S1Settings/S1Settings.apk
+        resourceDirs=[/vendor/overlay/framework-res__auto_generated_rro.apk]
+        seinfo=platform:targetSdkVersion=28
+        seinfoUser=:complete
+        dataDir=/data/user/0/com.android.settings
+        deviceProtectedDataDir=/data/user_de/0/com.android.settings
+        credentialProtectedDataDir=/data/user/0/com.android.settings
+        enabled=true minSdkVersion=24 targetSdkVersion=28 versionCode=2100422016 targetSandboxVersion=1
+        supportsRtl=true
+        fullBackupContent=true
+
+## 3) com.android.settings 里的 activity 清单（没有 ExternalSources/UnknownApp 页面）
+148aef6 com.android.settings/com.yunos.tv.settings.FaceAuth filter 298b844
+23d38cc com.android.settings/com.yunos.tv.settings.StartNullActivity filter d1a82f1
+2aee3d0 com.android.settings/.FallbackHome filter 17b084f
+4192a0 com.android.settings/com.yunos.tv.settings.FaceRecognizeDetail filter ed01475
+46661da com.android.settings/com.yunos.tv.settings.ui.activity.bt_setting.BtSettingActivity filter 5b972ae
+5278715 com.android.settings/com.yunos.tv.settings.SmartUIDetail filter f955ed6
+52e52ff com.android.settings/com.yunos.tv.settings.AiCareDetail filter c498a98
+7395f85 com.android.settings/com.yunos.tv.settings.ChildFaceEnableActivity filter 6609262
+797d564 com.android.settings/com.yunos.tv.settings.GestureCame filter f8b14b0
+7e77793 com.android.settings/.network.wifi.ConnectionInfoActivity filter 5e41fac
+86b15b8 com.android.settings/.network.wifi.WifiSettingActivity filter 3d7095f
+887f9ef com.android.settings/com.alibaba.ailabs.ar.gesturedirection.GestureDirectionResultActivity filter 100c9c8
+8ab5ce8 com.android.settings/com.alibaba.ailabs.genie.logger.service.LogService filter 4c54abd
+8ab5ce8 com.android.settings/com.alibaba.ailabs.genie.logger.service.LogService filter ff498b2
+8c8c482 com.android.settings/com.yunos.tv.settings.GenieLabClassifyActivity filter a04cbdc
+985a2f7 com.android.settings/com.yunos.tv.settings.CameraStart filter d845ff3
+a04460b com.android.settings/.SettingBootReceiver filter d577003
+a357a1e com.android.settings/com.yunos.tv.settings.NatureConversationDetail filter f8cdc7b
+a867f91 com.android.settings/com.yunos.tv.settings.GestureAuth filter 502c557
+c08fc9 com.android.settings/com.alibaba.ailabs.ar.gesturedirection.GestureDirectionActivity filter bae0bba
+c3b1a2a com.android.settings/com.yunos.tv.settings.ui.activity.settings_detail.SettingsDetailActivity filter 25004e5
+c42a6ce com.android.settings/com.alibaba.ailabs.ar.gesturedirection.GestureDirectionInteractionActivity filter c89da6b
+com.android.settings/.SettingsProvider:
+d9f201b com.android.settings/.Settings filter 7adcb80
+d9f201b com.android.settings/.Settings filter d8f8dfe
+d9f201b com.android.settings/.Settings filter e00d5b9
+de66cfc com.android.settings/com.yunos.tv.settings.DisplaySettingTips filter bc35d2d
+e0283cd com.android.settings/com.yunos.tv.settings.rectui.DeviceManagerActivity filter ea59f29
+e585e59 com.android.settings/com.yunos.tv.settings.VisualArousalDetail filter c528c0a
+packageSetting=PackageSetting{24791fd com.android.settings/1000}
+Provider{d2d6b83 com.android.settings/.SettingsProvider}
+
+## 4) bin.mt.plus 的 appops（修复前没有 REQUEST_INSTALL_PACKAGES 记录）
+REQUEST_INSTALL_PACKAGES: No operations.   <- 修复前
+REQUEST_INSTALL_PACKAGES: allow             <- 修复后（28_installer_appop.sh）
+
+## 5) 修复后实际走到的安装页
+mResumedActivity: ActivityRecord{... u0 com.android.packageinstaller/.PackageInstallerActivity t39}
+界面文案：是否要为这一内置应用安装更新？您现有的数据不会丢失，且安装过程无需任何特殊权限。 [取消] [安装]
