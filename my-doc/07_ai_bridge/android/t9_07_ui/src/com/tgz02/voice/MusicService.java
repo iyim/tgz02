@@ -8,8 +8,9 @@
  *  2. The factory ducks STREAM_MUSIC to ~50% whenever it speaks, and never restores it
  *     (03_factory_tts_duck.log). The guard thread below restores our target volume as soon
  *     as the factory dialog goes idle again.
- *  3. This unit has no AEC (05_device_caps.txt), so while the factory is listening we drop
- *     to 25% of the target volume -- the mic has to hear the user over the music.
+ *  3. This unit has no AEC. T9-34: the "duck to 25% while listening" logic was REMOVED at the
+ *     operator's request -- it masked voice volume commands. Music now keeps the user's level
+ *     while the assistant listens; ASR may hear part of it (accepted trade-off).
  *  4. Playback survives the activity going away, so state lives here, not in the activity:
  *     the UI reads static getters and gets a callback on every change.
  *  5. Single MediaPlayer + a generation counter: switching tracks while prepareAsync() is
@@ -101,8 +102,6 @@ public final class MusicService extends Service
     /** volume bookkeeping: one downward step is a finger, several in a row are the factory */
     private int lastSeenVolume = -1;
     private int dropSteps;
-    /** T9-33: 聆听期间我们压到的音量（-1 = 当前没压），用来区分"我们压的"与"别人改的" */
-    private int duckValue = -1;
     private int volumeBeforeDrop;
     private long lastRestoreAt;
     private int restoreTo = -1;
@@ -739,7 +738,7 @@ public final class MusicService extends Service
     /**
      * The two behaviours this device forces on us:
      *  - the factory lowers STREAM_MUSIC when it speaks and never puts it back (restore us);
-     *  - there is no AEC, so while the factory is listening we drop to 25% (mic must win).
+     *  - T9-34: no ducking while listening (removed; it masked voice volume commands).
      */
     private void startGuard()
     {
@@ -758,7 +757,7 @@ public final class MusicService extends Service
 
     /**
      * Runs about once a second. Three cases, in this order:
-     *   1. factory is listening -> drop to 25% (no AEC on this unit, the mic has to win);
+     *   1. (removed) listening no longer touches the volume;
      *   2. factory is speaking  -> leave its duck alone, remember what to give back;
      *   3. idle                 -> if it just spoke, restore what it took; otherwise adopt the
      *                              current volume as the user's (that is the volume keys).
@@ -771,58 +770,13 @@ public final class MusicService extends Service
      *   - one step down  = a finger on the volume key  -> adopt it, never fight it;
      *   - two or more in a row = the factory's duck    -> put back the value before the burst.
      *
-     * While it is listening we drop to 25% ourselves (no AEC on this unit).
+     * While it is listening the volume is left alone (T9-34).
      */
     private void tick()
     {
         if (am == null) return;
         int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
         long now = System.currentTimeMillis();
-
-        if (playing && "listening".equals(voiceState())) {
-            int want = Math.max(5, targetVolume * 25 / 100);
-
-            /* T9-33 修复（用户反馈"播放时语音调音量不管用"）：
-             * 聆听期间我们把音量压到 25%，而语音"大一点/调到 30"是由原厂在这段时间里改的。
-             * 旧代码只看 cur != want 就压回去，于是用户听到的是"没反应"，聆听结束后又还原成旧目标。
-             * 现在：只要发现 cur 偏离了我们压住的值，就把这次变化**折算回真实目标**
-             * （cur / 25%），然后按新目标继续压。 */
-            if (duckValue >= 0 && cur != duckValue) {
-                int adopted = (int) Math.round(cur * 100.0 / 25.0);
-
-                adopted = Math.max(0, Math.min(MAX_VOLUME, adopted));
-                if (adopted != targetVolume) {
-                    targetVolume = adopted;
-                    Music.setVolume(this, targetVolume);
-                    Log.i(TAG, "volume adopted while ducked: cur=" + cur
-                            + " target=" + targetVolume);
-                    notifyUi();
-                }
-                want = Math.max(5, targetVolume * 25 / 100);
-            }
-            if (cur != want) am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0);
-            duckValue = want;
-            lastSeenVolume = want;
-            dropSteps = 0;
-            return;
-        }
-        if (duckValue >= 0) {
-            /* T9-33：刚结束聆听 —— 把我们压低的那 25% 还给（可能刚被语音改过的）目标值。
-             * 少了这一步，下面"静默跟随"分支会把 target 改回压低后的数字，用户听到的就是
-             * "说了音量，回头一看还是原来那么小"。 */
-            int want = Math.max(0, Math.min(MAX_VOLUME, targetVolume));
-
-            duckValue = -1;
-            if (cur != want) {
-                try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); } catch (Throwable ignored) { }
-                Log.i(TAG, "volume restored after listening: " + cur + " -> " + want);
-            }
-            lastSeenVolume = want;
-            lastRestoreAt = now;
-            dropSteps = 0;
-            notifyUi();
-            return;
-        }
 
         boolean dropped = lastSeenVolume >= 0 && cur < lastSeenVolume;
         boolean rose = lastSeenVolume >= 0 && cur > lastSeenVolume;
