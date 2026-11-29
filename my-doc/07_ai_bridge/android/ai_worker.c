@@ -133,6 +133,7 @@ typedef struct {
     own_ctx      own;                    /* T9-29 P1：归属表上下文（默认 inactive） */
     int          own_on;                 /* 1 = 归属表已生效，执行前要过 own_can_exec */
     unsigned long own_gate_skip;         /* 因闸门拒绝而没有执行本地技能的条数 */
+    long long    vol_hint_seq;           /* T9-35：音量指令提示文件的单调序号 */
     char         pend_refusal[96];       /* T9-30：闸门拒绝时要**说出来**的一句话（防空） */
     int          pend_silent;            /* T9-30：Hook 明确 pass 时静默丢弃（避免与原厂双答） */
     t8_dev_ctx   dev;                    /* T8-14.2：device.status 的数据源路径 */
@@ -2253,6 +2254,39 @@ static void aiw_registry_apply_snapshot(t6b_worker *w)
 }
 
 /* 写一份注册表快照（状态文件旁边，供证据与排查；不含正文） */
+/* T9-35：告诉播放器"刚刚这条路是原厂在按用户的音量指令改音量"。
+ *
+ * 为什么需要：原厂播完"好的"会抢一次焦点、再还回来；播放器的音量守卫过去在焦点恢复时
+ * 把音量还原成指令之前的值，于是"把音量调到 5"当场被冲掉（真机 09:25:09 原厂 5 →
+ * 09:25:13 我们 30）。守卫从 status.public.json 看不到意图，所以这里落一个很小的公开文件，
+ * 只有 seq/ms/rule/arg，不含正文。读不到或不认识就忽略（守卫按老逻辑走）。
+ */
+static void aiw_volume_hint(t6b_worker *w, const ir_result *ir)
+{
+    char path[T6B_PATH_MAX], tmp[T6B_PATH_MAX];
+    char body[192];
+    int n, fd;
+
+    if (w == NULL || ir == NULL || !w->cfg.ui_events_enabled) return;
+    snprintf(path, sizeof(path), "%s/voice_volume.public.json", w->cfg.ui_events_dir);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    n = snprintf(body, sizeof(body),
+                 "{\"v\":1,\"seq\":%lld,\"ms\":%lld,\"rule\":\"%s\",\"arg\":\"%s\"}\n",
+                 (long long)++w->vol_hint_seq, wu_wall_ms(), ir->rule, ir->arg);
+    if (n <= 0 || (size_t)n >= sizeof(body)) return;
+    fd = wu_open_wo(tmp);
+    if (fd < 0) return;
+    if (wu_write_all(fd, body, (size_t)n) != 0) { wu_close(fd); (void)wu_unlink(tmp); return; }
+    (void)wu_fsync(fd);
+    (void)wu_close(fd);
+#ifndef _WIN32
+    (void)chmod(tmp, 0644);
+#endif
+    if (wu_rename_replace(tmp, path) != 0) { (void)wu_unlink(tmp); return; }
+    always("volume hint: seq=%lld rule=%s arg=%s -> %s",
+           w->vol_hint_seq, ir->rule, ir->arg, path);
+}
+
 static void aiw_registry_write_snapshot(t6b_worker *w)
 {
     static char js[2048];
@@ -3249,6 +3283,8 @@ static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
             if (route_publish(w, slot->session, slot->event_id, &ir) == 0) {
                 w->st.route_native++;
                 t7dup_note(&w->dedup, &dk);
+                /* T9-35：音量指令交给原厂后，给播放器留一个"刚刚是你调的"提示 */
+                if (ir.intent == IR_VOLUME) aiw_volume_hint(w, &ir);
                 /* 下面三个字段只用于状态展示（去重已改成事件身份判定） */
                 utf8_copy_trunc(w->last_native_text, sizeof(w->last_native_text), slot->text);
                 w->last_native_ms = now_ms;

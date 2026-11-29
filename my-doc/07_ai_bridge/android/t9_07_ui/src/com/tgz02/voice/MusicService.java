@@ -102,6 +102,15 @@ public final class MusicService extends Service
     /** volume bookkeeping: one downward step is a finger, several in a row are the factory */
     private int lastSeenVolume = -1;
     private int dropSteps;
+    /** T9-35: worker 写的"刚刚执行了一条音量指令"的序号；变了就说明是语音在调音量 */
+    private long volHintSeq = -1;
+    /** T9-35: 聆听期间我们压低到的值（-1 = 当前没压） */
+    private int duckValue = -1;
+    /** T9-35: 单次唤醒最多压低多久（原厂 listening 窗口 8-12 s，压太久会被当成"音量坏了"） */
+    static final long DUCK_MAX_MS = 4000;
+    private long duckUntil;
+    /** T9-35: 这一轮 listening 已经压过就不再压，等 listening 结束再重新武装 */
+    private boolean duckArmed = true;
     private int volumeBeforeDrop;
     private long lastRestoreAt;
     private int restoreTo = -1;
@@ -717,7 +726,11 @@ public final class MusicService extends Service
             restoreTo = targetVolume;
         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
             if (resumeOnGain) { resumeOnGain = false; resume(); }
-            restoreVolume("factory speech ended");
+            /* T9-35：**不再在这里还原音量**。
+             * 原厂播完"好的，音量调到5"会先抢焦点、再还回来；旧代码在 GAIN 时把音量
+             * 还原成 LOSS 之前的目标（30），于是用户刚说的"调到5"被当场冲掉 —— 这就是
+             * "播放时语音调音量不管用"的真正原因（真机日志 09:25:09 原厂 5 → 09:25:13 我们 30）。
+             * 原厂压低播报的那个 burst 由 tick() 的连降检测负责还原，不依赖焦点。 */
         }
     }
 
@@ -775,8 +788,62 @@ public final class MusicService extends Service
     private void tick()
     {
         if (am == null) return;
-        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
         long now = System.currentTimeMillis();
+
+        maybeReadVolumeHint(now);
+
+        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+
+        /* T9-35：聆听期间压低（本机没有 AEC，实测 30 音量下不压就完全听不见指令），
+         * 但压低必须**有界**：原厂的 listening 窗口会挂 8-12 秒，一直压着会让用户以为
+         * "音量被调小了还不恢复"。所以每次唤醒最多压 4 秒，之后立刻还原；
+         * 要再压必须等这一轮 listening 结束、下一轮唤醒重新开始。
+         * 压低期间用户说的音量指令由 worker 的 voice_volume.public.json 精确识别
+         * （见 maybeReadVolumeHint），不会被压低值带走。 */
+        boolean listening = playing && "listening".equals(voiceState());
+        if (listening) {
+            if (duckValue < 0 && duckArmed) {
+                duckUntil = now + DUCK_MAX_MS;
+                if (duckUntil > now) {
+                    int want = Math.max(3, targetVolume * 25 / 100);
+                    if (cur != want) {
+                        try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); } catch (Throwable ignored) { }
+                    }
+                    duckValue = want;
+                    lastSeenVolume = want;
+                    dropSteps = 0;
+                    return;
+                }
+            } else if (duckValue >= 0 && now < duckUntil) {
+                int want = Math.max(3, targetVolume * 25 / 100);
+                if (cur != want) {
+                    try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); } catch (Throwable ignored) { }
+                }
+                duckValue = want;
+                lastSeenVolume = want;
+                dropSteps = 0;
+                return;
+            }
+        } else {
+            duckArmed = true;
+        }
+
+        if (duckValue >= 0) {
+            /* 离开聆听 / 压低超时：还原到目标（目标可能刚被语音改过） */
+            int want = Math.max(0, Math.min(MAX_VOLUME, targetVolume));
+
+            duckValue = -1;
+            duckArmed = false;
+            if (cur != want) {
+                try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); } catch (Throwable ignored) { }
+                Log.i(TAG, "volume restored after listening: " + cur + " -> " + want);
+            }
+            lastSeenVolume = want;
+            lastRestoreAt = now;
+            dropSteps = 0;
+            notifyUi();
+            return;
+        }
 
         boolean dropped = lastSeenVolume >= 0 && cur < lastSeenVolume;
         boolean rose = lastSeenVolume >= 0 && cur > lastSeenVolume;
@@ -819,6 +886,74 @@ public final class MusicService extends Service
             targetVolume = Math.min(MAX_VOLUME, cur);
             Music.setVolume(this, targetVolume);
             notifyUi();
+        }
+    }
+
+    /**
+     * T9-35：worker 执行"音量指令"时会写 voice_volume.public.json（只有 seq/ms/rule/arg）。
+     * 序号一变就说明音量是用户刚用语音调的：采纳当前值作为目标，并让"还原"安静一会儿。
+     * 没有这个文件（旧 worker）就完全不动作，按老逻辑走。
+     */
+    private void maybeReadVolumeHint(long now)
+    {
+        File f = new File("/data/local/tmp/t9_ui/voice_volume.public.json");
+        if (!f.exists() || !f.canRead()) return;
+        FileInputStream in = null;
+        try {
+            byte[] buf = new byte[512];
+            in = new FileInputStream(f);
+            int n = in.read(buf);
+            in.close();
+            in = null;
+            if (n <= 0) return;
+            String s = new String(buf, 0, n, "UTF-8");
+            int i = s.indexOf("\"seq\":");
+            if (i < 0) return;
+            int j = s.indexOf(',', i);
+            if (j < 0) j = s.indexOf('}', i);
+            if (j < 0) return;
+            long seq = Long.parseLong(s.substring(i + 6, j).trim());
+            if (seq == volHintSeq) return;
+            /* 第一次读到只当基线 —— 除非它很新（<10s）。否则"开机后第一句音量指令"
+             * 会被当成基线吞掉（真机实测：seq=1 的"调到10"没生效）。 */
+            if (volHintSeq < 0) {
+                int k = s.indexOf("\"ms\":");
+                long ms = 0;
+                if (k >= 0) {
+                    int e = s.indexOf(',', k);
+                    if (e > k) { try { ms = Long.parseLong(s.substring(k + 5, e).trim()); } catch (Throwable ignored) { } }
+                }
+                if (ms <= 0 || System.currentTimeMillis() - ms > 10000) {
+                    volHintSeq = seq;
+                    return;
+                }
+            }
+            volHintSeq = seq;
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            boolean relative = s.indexOf("\"rule\":\"volume.up\"") >= 0
+                    || s.indexOf("\"rule\":\"volume.down\"") >= 0;
+            int want = cur;
+            if (relative && duckValue > 0) {
+                /* "大一点/小一点"是原厂在我们压低后的值上做的加减（例如压到 7 再加 10 = 17），
+                 * 换算回用户真正想要的音量：17 / 25% = 68。绝对指令（调到N）不需要换算。 */
+                want = (int) Math.round(cur * 100.0 / 25.0);
+            }
+            want = Math.max(0, Math.min(MAX_VOLUME, want));
+            if (want != targetVolume) {
+                targetVolume = want;
+                Music.setVolume(this, targetVolume);
+                notifyUi();
+            }
+            lastSeenVolume = cur;
+            dropSteps = 0;
+            lastRestoreAt = now;
+            restoreTo = -1;
+            Log.i(TAG, "volume hint seq=" + seq + " cur=" + cur + " relative=" + relative
+                    + " -> target=" + targetVolume);
+        } catch (Throwable t) {
+            Log.w(TAG, "volume hint read: " + t);
+        } finally {
+            if (in != null) { try { in.close(); } catch (Throwable ignored) { } }
         }
     }
 
