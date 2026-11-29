@@ -855,6 +855,13 @@ static void nlu_note_final(int sid, const char *text, const char *evid)
         pthread_mutex_lock(&g_own_lock);
         own_rx_note(&g_own, evid, intent, (d == T8_TO_PASS) ? 1 : 0, now);
         pthread_mutex_unlock(&g_own_lock);
+        /* T9-31：一条可核对的决策记录（链路验证要用它和 Worker 的日志对齐） */
+        slog("ownership note: evid=%s session=%s intent=%s decision=%s gen=%lld state=%s "
+             "why=%s rules_hash=%08lx",
+             evid, key, intent[0] != '\0' ? intent : "none",
+             (d == T8_TO_PASS) ? "pass" : "take", g_own.ap_gen,
+             own_rx_state_name(g_own.state), t8_to_why_name(why),
+             g_own.ap_hash & 0xFFFFFFFFUL);
     }
     /* TAKE / TAKE_UNREGISTERED 的计数在模块内部（marked / overflow），这里不重复计 */
 }

@@ -1,0 +1,31 @@
+# T9-31 device evidence (2026-11-29 08:30:07)
+
+## 1) binaries in /system
+4b94f81f06c34580ec6257e0fcab2316  /system/tgz02/bin/ai_worker
+0efd29b31a8641ca6f7a677189338ff2  /system/tgz02/lib/libtg_hook.so
+
+## 2) handshake: table + ack (gen/rules_hash must match)
+{"v":1,"proto":2,"gen":6,"seq":54,"writer_pid":1714,"boot_ms":132914,"not_before_ms":24410,"exp_ms":140414,"heartbeat_ms":2000,"requires_hook_build":"","rules_hash":"cea6602f","mask":511,"owner":{"volume":"factory","weather":"factory","screen_off":"factory","time":"factory","screen_on":"factory","media":"factory","stop":"factory","exit":"factory","device_status":"local","alarm":"factory","music":"local"}}
+
+{"v":1,"proto":2,"gen":6,"state":"active","build":"dev","rules_hash":"cea6602f","boot_ms":133361,"decisions":[]}
+
+## 3) safety path: event without hook decision -> refuse + SPEAK, no native route
+=== worker lines for t9-31-synth-1795912155 ===
+[aiw] 2026-11-29T08:29:15 ownership chain: event=t9-31-synth-1795912155 session=s-synth intent=music owner=local skill=music.play gen=6 rules_hash=cea6602f ack_state=active why=evid
+[aiw] 2026-11-29T08:29:15 registry SHADOW diff(+reg): event=t9-31-synth-1795912155 intent=music arg=play registry=music.play engine=none (shadow only, nothing changed)
+[aiw] 2026-11-29T08:29:15 route=ai event=t9-31-synth-1795912155 seq=0 session=s-synth merges=0 held_ms=619 why=timeout text_bytes=24 session_state=PROCESSING
+[aiw] 2026-11-29T08:29:15 ownership refusal to be spoken: event=t9-31-synth-1795912155 reply_bytes=69
+[aiw] 2026-11-29T08:29:15 request shape: event=t9-31-synth-1795912155 system=1(role=system,bytes=689) history_msgs=0 user_msgs=1 req_msgs=0
+[aiw] 2026-11-29T08:29:15 provider reply: event=t9-31-synth-1795912155 provider=models req_msgs=0 history_msgs=0 latency=0ms reply_bytes=69
+[aiw] 2026-11-29T08:29:15 tts queued: event=t9-31-synth-1795912155 reply_bytes=69 queue=/data/local/tmp/t5_bridge/tts
+[aiw] 2026-11-29T08:29:15 context commit: event=t9-31-synth-1795912155 turns=3 msgs=6 file=/data/local/tmp/t5_bridge/ai_worker/context.json
+
+=== route=native count for this event (must be 0) ===
+0
+
+=== ack ===
+{"v":1,"proto":2,"gen":6,"state":"active","build":"dev","rules_hash":"cea6602f","boot_ms":133361,"decisions":[]}
+
+## 4) TTS loopback attempt: ASR stream active but KWS not started
+## 5) KWS/ASR engine state (loopback attempt)
+=== wakeup / asr engine state during TTS loopback === 11-29 08:30:10.833  1063  1519 W UnconvWakeupManager: feed,68:feed when not started 11-29 08:30:12.446  1063  1519 W UnconvWakeupManager: feed,68:feed when not started 11-29 08:30:14.106  1063  1519 W UnconvWakeupManager: feed,68:feed when not started 11-29 08:30:15.791  1063  1519 W UnconvWakeupManager: feed,68:feed when not started 11-29 08:30:17.352  1063  1519 W UnconvWakeupManager: feed,68:feed when not started 11-29 08:30:18.964  1063  1519 W UnconvWakeupManager: feed,68:feed when not started 11-29 08:30:20.633  1063  1519 W UnconvWakeupManager: feed,68:feed when not started 11-29 08:30:22.271  1063  1519 W UnconvWakeupManager: feed,68:feed when not started  === factory talk tap (worker view) ===  === tts queue done (recent) === /data/local/tmp/t5_bridge/tts/done/t9-31-synth-1795912155.ok /data/local/tmp/t5_bridge/tts/done/say-1795912184-3593.ok /data/local/tmp/t5_bridge/tts/done/say-1795911981-3616.ok /data/local/tmp/t5_bridge/tts/done/say-1795912190-3642.ok

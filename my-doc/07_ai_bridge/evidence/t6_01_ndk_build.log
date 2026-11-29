@@ -1,5 +1,5 @@
 ﻿# T6-01 build :: NDK r21e :: armv7a-linux-androideabi26-clang
-# host time: 2026-11-29 07:54:06
+# host time: 2026-11-29 08:23:04
 
 # cmd : D:\tgz02\OS\_analysis\tools\android-ndk-r21e\toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.cmd -O2 -Wall -Wextra -std=gnu99 -fPIE -pie -I D:\tgz02\OS\system\my-doc\07_ai_bridge\android\injector -o D:\tgz02\OS\system\my-doc\07_ai_bridge\android\out\tg_injector D:\tgz02\OS\system\my-doc\07_ai_bridge\android\injector\tg_injector.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\injector\remote_call.c
 (no compiler output: 0 warning, 0 error)
@@ -62,7 +62,7 @@ Dynamic section at offset 0xadf8 contains 28 entries:
 # cmd : D:\tgz02\OS\_analysis\tools\android-ndk-r21e\toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.cmd -O2 -Wall -Wextra -std=gnu99 -fPIC -shared -I D:\tgz02\OS\system\my-doc\07_ai_bridge\android\hook_agent -I D:\tgz02\OS\system\my-doc\07_ai_bridge\android -o D:\tgz02\OS\system\my-doc\07_ai_bridge\android\out\libtg_hook.so D:\tgz02\OS\system\my-doc\07_ai_bridge\android\hook_agent\libtg_hook.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\hook_agent\tg_wire.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\nlu_takeover.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\nlu_switch.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\nlu_patch.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\intent_route.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\echo_filter.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\own_token.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\hook_agent\ownership_rx.c -llog
 (no compiler output: 0 warning, 0 error)
 exit: 0
-artifact: libtg_hook.so  138996 B  sha256=7e5fe0875ec774e37da16fa94efec61723803a9dd5b5710aabb46483d4aef06d
+artifact: libtg_hook.so  138996 B  sha256=31f7d0f8fef934ab95450c6468a09c77a9f8611f2936ee4819892f8c359596ee
 # --- readelf -h ---
 ELF Header:
   Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 
@@ -86,10 +86,10 @@ ELF Header:
   Section header string table index: 35
 # --- readelf -d ---
 
-Dynamic section at offset 0x16cbc contains 28 entries:
+Dynamic section at offset 0x16cb4 contains 28 entries:
   Tag        Type                         Name/Value
- 0x00000003 (PLTGOT)                     0x17de0
- 0x00000002 (PLTRELSZ)                   1064 (bytes)
+ 0x00000003 (PLTGOT)                     0x17dd8
+ 0x00000002 (PLTRELSZ)                   1080 (bytes)
  0x00000017 (JMPREL)                     0x31f0
  0x00000014 (PLTREL)                     REL
  0x00000011 (REL)                        0x2268
@@ -104,9 +104,9 @@ Dynamic section at offset 0x16cbc contains 28 entries:
  0x00000001 (NEEDED)                     Shared library: [liblog.so]
  0x00000001 (NEEDED)                     Shared library: [libdl.so]
  0x00000001 (NEEDED)                     Shared library: [libc.so]
- 0x0000001a (FINI_ARRAY)                 0x17cb0
+ 0x0000001a (FINI_ARRAY)                 0x17ca8
  0x0000001c (FINI_ARRAYSZ)               8 (bytes)
- 0x00000019 (INIT_ARRAY)                 0x17cb8
+ 0x00000019 (INIT_ARRAY)                 0x17cb0
  0x0000001b (INIT_ARRAYSZ)               4 (bytes)
  0x0000001e (FLAGS)                      BIND_NOW
  0x6ffffffb (FLAGS_1)                    Flags: NOW

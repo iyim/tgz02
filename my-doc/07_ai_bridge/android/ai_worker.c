@@ -3144,11 +3144,19 @@ static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
                 always("ownership GATE: event=%s rejected (%s) -> fell through to %s",
                        slot->event_id, why != NULL ? why : "?", sk_owner_name(ow));
             }
+            always("ownership chain: event=%s session=%s intent=%s owner=%s skill=%s gen=%lld "
+                   "rules_hash=%08lx ack_state=%s why=%s",
+                   slot->event_id, slot->session, ir_intent_name(ir.intent), sk_owner_name(ow),
+                   rid != NULL ? rid : "-", w->own.gen, w->reg.rules_hash & 0xFFFFFFFFUL,
+                   w->own.ack_state, why != NULL ? why : "?");
         }
     }
     /* T9-25：音乐技能没接管（开关关掉 / 没注册）时，把 IR_MUSIC 退回 IR_MEDIA。
-     * 于是"播放/暂停/下一首"重新走上"放行给原厂"的老路径，行为与加音乐之前一致。 */
-    if (sk_id == 0 && classified && ir.intent == IR_MUSIC) {
+     * 于是"播放/暂停/下一首"重新走上"放行给原厂"的老路径，行为与加音乐之前一致。
+     * T9-31 修复：闸门已经决定"不执行并说出来"（pend_refusal）或"静默丢弃"（pend_silent）时，
+     * 绝不能再转 native —— 那会变成"我们说一句 + 原厂再说一句"的双答。 */
+    if (sk_id == 0 && !w->pend_silent && w->pend_refusal[0] == '\0' &&
+        classified && ir.intent == IR_MUSIC) {
         ir.intent = IR_MEDIA;
         snprintf(ir.rule, sizeof(ir.rule), "%s", "music.fallback_media");
     }
@@ -3197,7 +3205,8 @@ static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
     }
 
     /* ---- T7-05 ①：完整 utterance 到手，先看能不能交给原厂 ---- */
-    if (sk_id == 0 && aiw_route_to_factory(w, ir.intent, classified)) {
+    if (sk_id == 0 && !w->pend_silent && w->pend_refusal[0] == '\0' &&
+        aiw_route_to_factory(w, ir.intent, classified)) {
         /* T7-05-R1 ①：识别到意图 != 参数完整。
          * "音量调到百分之" 这种（数量被 ASR 截断）不允许写放行标记，否则原厂会按
          * 自己的理解把音量设成 100。改成交给模型澄清，并且**不**记入 last_native_text，
