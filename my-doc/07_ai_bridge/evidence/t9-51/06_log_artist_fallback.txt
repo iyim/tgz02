@@ -1,0 +1,6 @@
+11-29 22:28:51.654 30708 30708 I T925MUSIC: cmd=play arg=周杰伦 vol=-1
+11-29 22:28:53.166 30708 30900 W T925MUSIC: anchor miss q=周杰伦 playlists=36 tried=4 took=1482ms trace: try1=周杰伦出道26周年｜播放属于我们的青春记忆(gcid=collection_3_2132029040_287_0,194首,at=-1) try2=周杰伦丨列表循环150首(gcid=collection_3_1030901891_69_0,150首,at=-1) try3=周杰伦｜《温州·蜗牛》嘉年华巡演【温州 5/15-5/17】(gcid=collection_3_2132040296_689_0,54首,at=-1) try4=演唱会曲目丨周杰伦《嘉年华》世界巡演(gcid=collection_3_2132040296_8_0,73首,at=-1)
+11-29 22:28:53.329 30708 30900 I T925MUSIC: fallback q=周杰伦 why=no-anchor hits=30 songlike=false queue=30 pick=发如雪/周杰伦
+11-29 22:28:53.330 30708 30708 I T925MUSIC: resolve try #1: index=0 title=发如雪 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:53.539 30708 30708 I T925MUSIC: track switch -> index=0 title=发如雪 quality=128 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:53.673 30708 30708 I T925MUSIC: playing: 发如雪 dur=296453ms gate[idle arms=0 resumes=0]

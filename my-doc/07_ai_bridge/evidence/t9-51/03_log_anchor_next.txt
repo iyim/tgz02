@@ -1,0 +1,9 @@
+11-29 22:28:15.904 30708 30708 I T925MUSIC: cmd=play arg=黄昏 vol=-1
+11-29 22:28:16.145 30708 30900 I T925MUSIC: anchor ok q=黄昏 playlists=36 pick=经典老歌：承载着80后的青春回忆 gcid=collection_1_408952453_1071267_0 anchor=黄昏/周传雄 queue=28 took=230ms trace: try1=经典老歌：承载着80后的青春回忆(gcid=collection_1_408952453_1071267_0,28首,at=6)
+11-29 22:28:16.146 30708 30708 I T925MUSIC: resolve try #1: index=0 title=黄昏 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:16.443 30708 30708 I T925MUSIC: track switch -> index=0 title=黄昏 quality=128 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:16.619 30708 30708 I T925MUSIC: playing: 黄昏 dur=349273ms gate[idle arms=0 resumes=0]
+11-29 22:28:23.189 30708 30708 I T925MUSIC: cmd=seek arg=344000 vol=-1
+11-29 22:28:29.851 30708 30708 I T925MUSIC: resolve try #1: index=18 title=最幸福的人 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:30.234 30708 30708 I T925MUSIC: track switch -> index=18 title=最幸福的人 quality=128 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:30.585 30708 30708 I T925MUSIC: playing: 最幸福的人 dur=273853ms gate[idle arms=0 resumes=0]

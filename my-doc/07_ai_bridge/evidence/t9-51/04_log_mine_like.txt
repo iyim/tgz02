@@ -1,0 +1,6 @@
+11-29 22:28:36.127 30708 30708 I T925MUSIC: cmd=play arg=我的喜欢 vol=-1
+11-29 22:28:36.127 30708 30708 I T925MUSIC: query -> my playlist kind=1 q=我的喜欢
+11-29 22:28:36.389 30708 30708 I T925MUSIC: mine playlist -> 我喜欢 gcid=collection_3_2046073783_2_0 tracks=32 kind=1
+11-29 22:28:36.389 30708 30708 I T925MUSIC: resolve try #1: index=0 title=梦中蝶影 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:36.791 30708 30708 I T925MUSIC: track switch -> index=0 title=梦中蝶影 quality=320 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:37.226 30708 30708 I T925MUSIC: playing: 梦中蝶影 dur=139444ms gate[idle arms=0 resumes=0]

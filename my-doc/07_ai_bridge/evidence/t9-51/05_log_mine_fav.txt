@@ -1,0 +1,6 @@
+11-29 22:28:43.947 30708 30708 I T925MUSIC: cmd=play arg=我的收藏 vol=-1
+11-29 22:28:43.948 30708 30708 I T925MUSIC: query -> my playlist kind=2 q=我的收藏
+11-29 22:28:44.092 30708 30708 I T925MUSIC: mine playlist -> 默认收藏 gcid=collection_3_2046073783_1_0 tracks=1 kind=2
+11-29 22:28:44.092 30708 30708 I T925MUSIC: resolve try #1: index=0 title=17岁 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:44.357 30708 30708 I T925MUSIC: track switch -> index=0 title=17岁 quality=128 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:28:44.692 30708 30708 I T925MUSIC: playing: 17岁 dur=243739ms gate[idle arms=0 resumes=0]

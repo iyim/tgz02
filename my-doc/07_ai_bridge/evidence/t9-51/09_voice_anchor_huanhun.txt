@@ -1,0 +1,13 @@
+11-29 22:29:53.255 30708 30708 I T925MUSIC: focus change=-2 (volume untouched: the factory owns it)
+11-29 22:29:53.269 30708 30708 I T925MUSIC: paused (focus-transient): was_playing=1 gate[armed arms=3 resumes=2]
+11-29 22:29:56.514 30708 30899 I T925MUSIC: dialog idle for 2000ms -> take our own pause back gate[idle arms=3 resumes=3]
+11-29 22:29:56.532 30708 30708 I T925MUSIC: resumed (dialog-idle): gate[idle arms=3 resumes=3]
+11-29 22:29:57.481 30708 30708 I T925MUSIC: cmd=play arg=黄昏 vol=-1
+11-29 22:29:57.657 30708 30708 I T925MUSIC: focus change=-2 (volume untouched: the factory owns it)
+11-29 22:29:57.674 30708 30708 I T925MUSIC: paused (focus-transient): was_playing=1 gate[armed arms=4 resumes=3]
+11-29 22:29:57.777 30708 30900 I T925MUSIC: anchor ok q=黄昏 playlists=36 pick=经典老歌：承载着80后的青春回忆 gcid=collection_1_408952453_1071267_0 anchor=黄昏/周传雄 queue=28 took=295ms trace: try1=经典老歌：承载着80后的青春回忆(gcid=collection_1_408952453_1071267_0,28首,at=6)
+11-29 22:29:57.778 30708 30708 I T925MUSIC: resolve try #1: index=0 title=黄昏 hold_for_focus=1 gate[armed arms=4 resumes=3]
+11-29 22:29:58.087 30708 30708 I T925MUSIC: track switch -> index=0 title=黄昏 quality=128 hold_for_focus=1 gate[armed arms=4 resumes=3]
+11-29 22:29:58.174 30708 30708 I T925MUSIC: prepared, holding for focus: 黄昏 gate[armed arms=4 resumes=3]
+11-29 22:30:02.020 30708 30899 I T925MUSIC: dialog idle for 2000ms -> take our own pause back gate[idle arms=4 resumes=4]
+11-29 22:30:02.030 30708 30708 I T925MUSIC: resumed (dialog-idle): gate[idle arms=4 resumes=4]

@@ -340,33 +340,63 @@ public final class MusicService extends Service
         try { return Integer.parseInt(s.trim()); } catch (Throwable t) { return dflt; }
     }
 
-    /** "播放周杰伦的晴天": search, queue every hit, start at the first one */
+    /**
+     * T9-51：点歌入口的三条路，按顺序判断
+     *   1) 「我的喜欢 / 我的收藏」 -> 直接读自己的歌单，绝不拿去搜歌
+     *   2) 歌单锚定（默认开）     -> 找收录这首歌的歌单：目标歌排第一，后面的歌取自同一歌单
+     *   3) 旧行为（playlist_anchor=0 或锚定失败）-> 搜索
+     */
     void playQuery(final String q)
+    {
+        final String kw = q == null ? "" : q.trim();
+        if (kw.length() == 0) return;
+
+        int mine = mineKind(kw);
+        if (mine != MINE_NONE) {
+            Log.i(TAG, "query -> my playlist kind=" + mine + " q=" + kw);
+            playMine(mine);
+            return;
+        }
+        if (Music.playlistAnchor(this)) {
+            playAnchored(kw);
+            return;
+        }
+        playBySearch(kw, true);
+    }
+
+    /** 旧行为：搜什么、把整批结果排进队列（playlist_anchor=0 时使用） */
+    void playBySearch(final String kw, final boolean queueAll)
     {
         resolving = true;
         errorText = "";
         notifyUi();
         io.execute(new Runnable() {
             public void run() {
-                final List<Music.Track> hits = Music.Api.search(MusicService.this, q, 1);
+                final List<Music.Track> hits = Music.Api.search(MusicService.this, kw, 1);
                 main.post(new Runnable() {
                     public void run() {
                         resolving = false;
                         if (hits.isEmpty()) {
-                            errorText = "没找到「" + q + "」";
-                            Log.w(TAG, "query no hit: " + q);
+                            errorText = "没找到「" + kw + "」";
+                            Log.w(TAG, "query no hit: " + kw);
                             notifyUi();
                             return;
                         }
-                        Music.Track best = pickBest(hits, q);
+                        Music.Track best = pickBest(hits, kw);
                         int at = hits.indexOf(best);
                         /* T9-41：把"搜到什么、选了哪个"打出来 —— 否则无法解释
                          * "为什么放了这首"（搜索结果、打分、索引全靠猜）。 */
-                        Log.i(TAG, "search q=" + q + " hits=" + hits.size()
+                        Log.i(TAG, "search q=" + kw + " hits=" + hits.size()
                                 + " pick=" + (at < 0 ? 0 : at) + " -> "
                                 + (best == null ? "?" : best.title() + "/" + best.singer)
                                 + " top=" + topHits(hits, 5));
-                        playList(hits, at < 0 ? 0 : at);
+                        if (queueAll) {
+                            playList(hits, at < 0 ? 0 : at);
+                        } else {
+                            ArrayList<Music.Track> one = new ArrayList<Music.Track>();
+                            one.add(best);
+                            playList(one, 0);
+                        }
                     }
                 });
             }
@@ -438,6 +468,344 @@ public final class MusicService extends Service
             if (depth == 0) sb.append(c);
         }
         return sb.toString().trim();
+    }
+
+    /* ==================================================== T9-51 歌单锚定播放 */
+
+    /** 「我的喜欢 / 我的收藏」：查自己的歌单，不搜歌 */
+    static final int MINE_NONE = 0, MINE_LIKE = 1, MINE_FAV = 2;
+
+    /** 歌单锚定：最多试几个歌单、每个歌单最多取多少首 */
+    private static final int ANCHOR_PLAYLIST_TRIES = 4;
+    private static final int ANCHOR_TRACK_LIMIT = 200;
+    /** 没锚上、且查询不像歌名时，按歌手电台连播多少首 */
+    private static final int ARTIST_RADIO_LIMIT = 30;
+
+    /** 命中"我的歌单"的几种说法；带"播放/放/来点"前缀也认 */
+    static int mineKind(String q)
+    {
+        if (q == null) return MINE_NONE;
+        String s = norm(q);
+        String[] pre = {"播放一下", "播放", "来一首", "来点", "放一下", "放点", "我要听", "我想听", "听一下", "听", "放"};
+        boolean changed = true;
+        for (int guard = 0; guard < 3 && changed; guard++) {
+            changed = false;
+            for (int i = 0; i < pre.length; i++) {
+                String p = norm(pre[i]);
+                if (p.length() > 0 && s.startsWith(p) && s.length() > p.length()) {
+                    s = s.substring(p.length());
+                    changed = true;
+                }
+            }
+        }
+        if (s.equals("我的收藏") || s.equals("收藏夹") || s.equals("收藏的歌")
+                || s.equals("我收藏的歌") || s.equals("我的收藏夹")) return MINE_FAV;
+        if (s.equals("我的喜欢") || s.equals("我喜欢") || s.equals("我喜欢的歌")
+                || s.equals("我喜欢的歌单") || s.equals("我喜欢听的歌")
+                || s.equals("我的最爱") || s.equals("我最爱")) return MINE_LIKE;
+        if (s.contains("歌单") && s.contains("收藏")) return MINE_FAV;
+        if (s.contains("歌单") && s.contains("喜欢")) return MINE_LIKE;
+        return MINE_NONE;
+    }
+
+    /** 归一化：去空格、全角空格、大小写 */
+    static String norm(String s)
+    {
+        if (s == null) return "";
+        return s.replace(" ", "").replace("\u3000", "").replace("\t", "").toLowerCase();
+    }
+
+    /** 去重键：去版本词的歌名 + 歌手 */
+    static String trackKey(Music.Track t)
+    {
+        if (t == null) return "";
+        return norm(stripParen(t.name == null ? "" : t.name)) + "|" + norm(t.singer);
+    }
+
+    /** 「播放我的喜欢 / 我的收藏」：直接读自己的歌单整单入队（不搜歌） */
+    void playMine(final int kind)
+    {
+        resolving = true;
+        errorText = "";
+        notifyUi();
+        io.execute(new Runnable() {
+            public void run() {
+                final List<Music.Playlist> pls = Music.Api.playlists(MusicService.this);
+                final Music.Playlist hit = pickMine(pls, kind);
+                if (hit == null) {
+                    final String names = playlistNames(pls);
+                    main.post(new Runnable() {
+                        public void run() {
+                            resolving = false;
+                            errorText = (kind == MINE_FAV)
+                                    ? "没找到「我的收藏」歌单" : "没找到「我喜欢」歌单";
+                            Log.w(TAG, "mine missing kind=" + kind + " have=" + names);
+                            notifyUi();
+                        }
+                    });
+                    return;
+                }
+                final List<Music.Track> tracks = Music.Api.tracks(MusicService.this, hit.gcid, 500);
+                main.post(new Runnable() {
+                    public void run() {
+                        resolving = false;
+                        if (tracks.isEmpty()) {
+                            errorText = "歌单「" + hit.name + "」里没有可播的歌";
+                            Log.w(TAG, "mine empty: " + hit.name + " gcid=" + hit.gcid);
+                            notifyUi();
+                            return;
+                        }
+                        Log.i(TAG, "mine playlist -> " + hit.name + " gcid=" + hit.gcid
+                                + " tracks=" + tracks.size() + " kind=" + kind);
+                        playList(tracks, 0);
+                    }
+                });
+            }
+        });
+    }
+
+    private static Music.Playlist pickMine(List<Music.Playlist> pls, int kind)
+    {
+        if (pls == null || pls.isEmpty()) return null;
+        String[] keys = (kind == MINE_FAV)
+                ? new String[]{"收藏", "最爱"}
+                : new String[]{"喜欢", "最爱"};
+        for (int k = 0; k < keys.length; k++) {
+            for (int i = 0; i < pls.size(); i++) {
+                String n = pls.get(i).name == null ? "" : pls.get(i).name;
+                if (n.contains(keys[k])) return pls.get(i);
+            }
+        }
+        return null;
+    }
+
+    private static String playlistNames(List<Music.Playlist> pls)
+    {
+        if (pls == null || pls.isEmpty()) return "(none)";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < pls.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(pls.get(i).name);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * T9-51 歌单锚定：「播放黄昏」
+     *   searchPlaylists("黄昏") -> 歌单打分 -> 逐个取歌单歌曲 -> 在歌单里找到那首黄昏
+     *   -> 队列 = [黄昏] + 洗牌(同歌单其余歌，按 歌名+歌手 去重)
+     * 一个歌单都不成 -> fallbackSearch()（歌名像就单曲，否则歌手电台）
+     */
+    void playAnchored(final String kw)
+    {
+        resolving = true;
+        errorText = "";
+        notifyUi();
+        io.execute(new Runnable() {
+            public void run() {
+                long t0 = System.currentTimeMillis();
+                final List<Music.Playlist> pls = Music.Api.searchPlaylists(MusicService.this, kw);
+                final List<Music.Playlist> candidates = rankPlaylists(pls, kw, ANCHOR_PLAYLIST_TRIES);
+                final Anchor hit = new Anchor();
+                StringBuilder trace = new StringBuilder();
+                for (int i = 0; i < candidates.size(); i++) {
+                    Music.Playlist p = candidates.get(i);
+                    List<Music.Track> all = Music.Api.tracks(MusicService.this, p.gcid, ANCHOR_TRACK_LIMIT);
+                    int at = findAnchor(all, kw);
+                    trace.append(" try").append(i + 1).append('=').append(p.name)
+                         .append("(gcid=").append(p.gcid).append(',').append(all.size())
+                         .append("首,at=").append(at).append(')');
+                    if (at >= 0) { hit.pl = p; hit.all = all; hit.at = at; break; }
+                }
+                long dt = System.currentTimeMillis() - t0;
+                if (hit.pl != null) {
+                    final List<Music.Track> q = anchorQueue(hit.all, hit.at);
+                    if (q.isEmpty()) {
+                        fallbackSearch(kw, "empty-queue");
+                        return;
+                    }
+                    final Music.Track a = q.get(0);
+                    Log.i(TAG, "anchor ok q=" + kw + " playlists=" + pls.size()
+                            + " pick=" + hit.pl.name + " gcid=" + hit.pl.gcid
+                            + " anchor=" + a.title() + "/" + a.singer
+                            + " queue=" + q.size() + " took=" + dt + "ms"
+                            + " trace:" + trace);
+                    main.post(new Runnable() {
+                        public void run() {
+                            resolving = false;
+                            playList(q, 0);
+                        }
+                    });
+                    return;
+                }
+                Log.w(TAG, "anchor miss q=" + kw + " playlists=" + pls.size()
+                        + " tried=" + candidates.size() + " took=" + dt + "ms trace:" + trace);
+                fallbackSearch(kw, pls.isEmpty() ? "no-playlist" : "no-anchor");
+            }
+        });
+    }
+
+    /** 锚定失败：歌名像 -> 只放这一首；像歌手/模糊词 -> 去重后连播 */
+    private void fallbackSearch(final String kw, final String why)
+    {
+        final List<Music.Track> hits = Music.Api.search(MusicService.this, kw, 1);
+        final Music.Track best = hits.isEmpty() ? null : pickBest(hits, kw);
+        final boolean songLike = best != null && titleLike(best.title(), kw);
+        final List<Music.Track> q;
+        if (hits.isEmpty()) {
+            q = new ArrayList<Music.Track>();
+        } else if (songLike) {
+            q = new ArrayList<Music.Track>();
+            q.add(best);
+        } else {
+            q = dedupTracks(hits, ARTIST_RADIO_LIMIT);
+        }
+        Log.i(TAG, "fallback q=" + kw + " why=" + why + " hits=" + hits.size()
+                + " songlike=" + songLike + " queue=" + q.size()
+                + " pick=" + (best == null ? "?" : best.title() + "/" + best.singer));
+        main.post(new Runnable() {
+            public void run() {
+                resolving = false;
+                if (q.isEmpty()) {
+                    errorText = "没找到「" + kw + "」";
+                    Log.w(TAG, "fallback empty: " + kw);
+                    notifyUi();
+                    return;
+                }
+                playList(q, 0);
+            }
+        });
+    }
+
+    /** 歌单打分：没有热度字段，只能靠"名字 / 命中 / 首数 / 是否噪声" */
+    static int plScore(Music.Playlist p, String kw)
+    {
+        if (p == null) return Integer.MIN_VALUE;
+        String name = norm(p.name);
+        String conta = norm(p.contain);
+        int s = 0;
+        if (conta.length() > 0) s += 2;
+        if (conta.equals(kw)) s += 6;                 /* 酷狗明确说：这个歌单收录了这首歌 */
+        if (name.contains(kw)) s += 4;
+        if (p.count >= 20 && p.count <= 200) s += 2;
+        if (p.count > 300) s -= 3; else if (p.count > 200) s -= 1;
+        if (noisy(name)) s -= 2;
+        return s;
+    }
+
+    private static boolean noisy(String name)
+    {
+        String[] bad = {"抖音", "最火", "热歌", "白噪音", "哄睡", "助眠", "车载", "串烧", "dj", "remix"};
+        for (int i = 0; i < bad.length; i++) if (name.contains(bad[i])) return true;
+        return false;
+    }
+
+    private static List<Music.Playlist> rankPlaylists(List<Music.Playlist> pls, String kw, int max)
+    {
+        ArrayList<Music.Playlist> out = new ArrayList<Music.Playlist>();
+        if (pls == null || pls.isEmpty()) return out;
+        final String want = norm(kw);
+        ArrayList<Music.Playlist> copy = new ArrayList<Music.Playlist>(pls);
+        java.util.Collections.sort(copy, new java.util.Comparator<Music.Playlist>() {
+            public int compare(Music.Playlist a, Music.Playlist b) {
+                return plScore(b, want) - plScore(a, want);
+            }
+        });
+        for (int i = 0; i < copy.size() && out.size() < max; i++) out.add(copy.get(i));
+        return out;
+    }
+
+    /** 在歌单里找目标歌：去版本词歌名精确 > 包含；带版本词的降权 */
+    static int findAnchor(List<Music.Track> all, String kw)
+    {
+        if (all == null || all.isEmpty()) return -1;
+        final String want = norm(kw);
+        if (want.length() == 0) return -1;
+        int bestAt = -1, bestScore = 0;
+        for (int i = 0; i < all.size(); i++) {
+            Music.Track t = all.get(i);
+            if (t == null) continue;
+            String name = norm(t.name);
+            String base = norm(stripParen(t.name == null ? "" : t.name));
+            int s = 0;
+            if (base.equals(want)) s = 10;
+            else if (name.equals(want)) s = 9;
+            else if (base.contains(want)) s = 7;
+            else if (name.contains(want)) s = 6;
+            else if (want.contains(base) && base.length() >= 2) s = 5;
+            if (s == 0) continue;
+            /* T9-51: 「黑大婶的苹果香」——查询里带了歌手，歌单里同名的其它版本要让位 */
+            String rs = norm(t.singer);
+            if (rs.length() > 0) {
+                if (want.contains(rs)) s += 5;
+                else if (rs.length() >= 3 && want.contains(rs.substring(0, 3))) s += 3;
+            }
+            if (versionWord(name) && !versionWord(want)) s -= 4;
+            if (t.durationSec > 0 && t.durationSec < 90) s -= 2;
+            if (s > bestScore) { bestScore = s; bestAt = i; }
+        }
+        return bestAt;
+    }
+
+    private static boolean versionWord(String name)
+    {
+        String[] v = {"dj", "伴奏", "翻唱", "live", "钢琴", "女声", "男声", "吉他", "交响",
+                      "remix", "史诗", "合唱", "纯音乐", "片段", "试听", "抖音", "加速", "降调"};
+        for (int i = 0; i < v.length; i++) if (name.contains(v[i])) return true;
+        return false;
+    }
+
+    /** 队列 = [目标歌] + 洗牌(同歌单其余歌，按 歌名+歌手 去重，片段丢掉) */
+    static List<Music.Track> anchorQueue(List<Music.Track> all, int at)
+    {
+        ArrayList<Music.Track> q = new ArrayList<Music.Track>();
+        if (all == null || all.isEmpty() || at < 0 || at >= all.size()) return q;
+        Music.Track a = all.get(at);
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
+        q.add(a);
+        seen.add(trackKey(a));
+        ArrayList<Music.Track> rest = new ArrayList<Music.Track>();
+        for (int i = 0; i < all.size(); i++) {
+            if (i == at) continue;
+            Music.Track t = all.get(i);
+            if (t == null) continue;
+            if (t.durationSec > 0 && t.durationSec < 60) continue;   /* 片段不进队列 */
+            if (seen.add(trackKey(t))) rest.add(t);
+        }
+        java.util.Collections.shuffle(rest);
+        q.addAll(rest);
+        return q;
+    }
+
+    private static List<Music.Track> dedupTracks(List<Music.Track> hits, int limit)
+    {
+        ArrayList<Music.Track> out = new ArrayList<Music.Track>();
+        if (hits == null) return out;
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
+        for (int i = 0; i < hits.size() && out.size() < limit; i++) {
+            Music.Track t = hits.get(i);
+            if (t == null) continue;
+            if (t.durationSec > 0 && t.durationSec < 60) continue;
+            if (seen.add(trackKey(t))) out.add(t);
+        }
+        return out;
+    }
+
+    /** 查询像不像"歌名"（决定兜底是单曲还是连播） */
+    private static boolean titleLike(String title, String kw)
+    {
+        String base = norm(stripParen(title == null ? "" : title));
+        String want = norm(kw);
+        if (base.length() == 0 || want.length() == 0) return false;
+        return base.equals(want) || base.contains(want) || want.contains(base);
+    }
+
+    /** 锚定过程的中间结果（io 线程里填，主线程里读） */
+    private static final class Anchor
+    {
+        Music.Playlist pl;
+        List<Music.Track> all;
+        int at = -1;
     }
     /** "播放我喜欢的歌单": match a cloud playlist by name, then queue it whole */
     void playPlaylist(final String name)

@@ -75,6 +75,12 @@ public final class Music {
     private static volatile String confQuality = "";
     /** T9-27: "local" = 酷狗协议在设备上直连（默认）；"lan" = 走 PC 上的 python 服务 */
     private static volatile String confBackend = "";
+    /**
+     * T9-51: 歌单锚定播放开关（默认开）。
+     * 开：「播放黄昏」→ 先找收录《黄昏》的歌单，把黄昏排在队首，后面的歌取自同一歌单；
+     * 关：回到"搜什么放什么"的旧行为，方便现场回滚。
+     */
+    private static volatile String confAnchor = "";
 
     /** true = 设备自己跟酷狗通信，不需要 PC */
     static boolean local(Context c) {
@@ -95,7 +101,7 @@ public final class Music {
             long stamp = f.lastModified() * 31 + f.length();
             if (stamp == confStamp) return;
             String text = Music.Api.readAll(new java.io.FileInputStream(f));
-            String b = "", t = "", q = "", bk = "";
+            String b = "", t = "", q = "", bk = "", an = "";
             String[] rows = text.split("\n");
             for (int i = 0; i < rows.length; i++) {
                 String row = rows[i].trim();
@@ -108,11 +114,13 @@ public final class Music {
                 else if (k.equals("token")) t = v;
                 else if (k.equals("quality")) q = v;
                 else if (k.equals("backend")) bk = v;
+                else if (k.equals("playlist_anchor")) an = v;
             }
             confBase = b;
             confToken = t;
             confQuality = q;
             confBackend = bk;
+            confAnchor = an;
             confStamp = stamp;
         } catch (Throwable ignored) { }
     }
@@ -150,6 +158,14 @@ public final class Music {
 
     static void setQuality(Context c, String q) {
         prefs(c).edit().putString(K_QUALITY, q).apply();
+    }
+
+    /** T9-51: 歌单锚定播放是否开启（music.conf 里 playlist_anchor=0 可回滚） */
+    static boolean playlistAnchor(Context c) {
+        readConf(c);
+        String v = confAnchor == null ? "" : confAnchor.trim();
+        if (v.length() == 0) return true;                  /* 默认开 */
+        return !("0".equals(v) || "off".equalsIgnoreCase(v) || "false".equalsIgnoreCase(v));
     }
 
     /** T9-28: 上次播放的歌名 —— "按歌名搜歌单"的默认关键词（播放服务没跑时也有值） */

@@ -1,0 +1,5 @@
+11-29 22:28:59.560 30708 30708 I T925MUSIC: cmd=play arg=黑大婶的苹果香 vol=-1
+11-29 22:28:59.978 30708 30900 I T925MUSIC: anchor ok q=黑大婶的苹果香 playlists=5 pick=黑大婶回乡带娃热门歌曲：苹果香 gcid=collection_3_1938169192_849_0 anchor=苹果香 (黑大婶版)/黑大婶回乡带娃 queue=50 took=415ms trace: try1=黑大婶回乡带娃热门歌曲：苹果香(gcid=collection_3_1938169192_849_0,50首,at=0)
+11-29 22:28:59.978 30708 30708 I T925MUSIC: resolve try #1: index=0 title=苹果香 (黑大婶版) hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:29:00.541 30708 30708 I T925MUSIC: track switch -> index=0 title=苹果香 (黑大婶版) quality=128 hold_for_focus=0 gate[idle arms=0 resumes=0]
+11-29 22:29:00.869 30708 30708 I T925MUSIC: playing: 苹果香 (黑大婶版) dur=229125ms gate[idle arms=0 resumes=0]

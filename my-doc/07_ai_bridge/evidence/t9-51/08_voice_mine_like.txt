@@ -1,0 +1,14 @@
+11-29 22:29:21.451 30708 30708 I T925MUSIC: focus change=-2 (volume untouched: the factory owns it)
+11-29 22:29:21.470 30708 30708 I T925MUSIC: paused (focus-transient): was_playing=1 gate[armed arms=1 resumes=0]
+11-29 22:29:24.462 30708 30899 I T925MUSIC: dialog idle for 2000ms -> take our own pause back gate[idle arms=1 resumes=1]
+11-29 22:29:24.480 30708 30708 I T925MUSIC: resumed (dialog-idle): gate[idle arms=1 resumes=1]
+11-29 22:29:25.805 30708 30708 I T925MUSIC: cmd=play arg=我的喜欢 vol=-1
+11-29 22:29:25.806 30708 30708 I T925MUSIC: query -> my playlist kind=1 q=我的喜欢
+11-29 22:29:26.024 30708 30708 I T925MUSIC: focus change=-2 (volume untouched: the factory owns it)
+11-29 22:29:26.063 30708 30708 I T925MUSIC: paused (focus-transient): was_playing=1 gate[armed arms=2 resumes=1]
+11-29 22:29:26.063 30708 30708 I T925MUSIC: mine playlist -> 我喜欢 gcid=collection_3_2046073783_2_0 tracks=32 kind=1
+11-29 22:29:26.063 30708 30708 I T925MUSIC: resolve try #1: index=0 title=梦中蝶影 hold_for_focus=1 gate[armed arms=2 resumes=1]
+11-29 22:29:26.338 30708 30708 I T925MUSIC: track switch -> index=0 title=梦中蝶影 quality=320 hold_for_focus=1 gate[armed arms=2 resumes=1]
+11-29 22:29:26.443 30708 30708 I T925MUSIC: prepared, holding for focus: 梦中蝶影 gate[armed arms=2 resumes=1]
+11-29 22:29:30.968 30708 30899 I T925MUSIC: dialog idle for 2000ms -> take our own pause back gate[idle arms=2 resumes=2]
+11-29 22:29:30.984 30708 30708 I T925MUSIC: resumed (dialog-idle): gate[idle arms=2 resumes=2]
