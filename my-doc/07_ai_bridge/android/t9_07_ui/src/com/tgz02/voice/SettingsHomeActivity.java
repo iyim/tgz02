@@ -60,16 +60,32 @@ public class SettingsHomeActivity extends V3Shell {
         return (cur / 1000) + " 秒";
     }
 
-    private void cycleSleep()
+    /** 选择弹窗：单选框，选完立即写入并刷新页面 */
+    private void pickSleep()
     {
-        int cur = sleepNow();
-        int idx = 0;
-        for (int i = 0; i < SLEEP_MS.length; i++) if (SLEEP_MS[i] == cur) idx = i;
-        int next = SLEEP_MS[(idx + 1) % SLEEP_MS.length];
+        final int cur = sleepNow();
+        int checked = 0;
+        for (int i = 0; i < SLEEP_MS.length; i++) if (SLEEP_MS[i] == cur) checked = i;
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+                .setTitle("自动关屏时间")
+                .setSingleChoiceItems(SLEEP_LABEL, checked,
+                        new android.content.DialogInterface.OnClickListener() {
+                            public void onClick(android.content.DialogInterface d, int which) {
+                                d.dismiss();
+                                applySleep(which);
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void applySleep(int idx)
+    {
+        int ms = SLEEP_MS[idx];
         try {
             android.provider.Settings.System.putInt(getContentResolver(),
-                    android.provider.Settings.System.SCREEN_OFF_TIMEOUT, next);
-            toast("自动关屏：" + SLEEP_LABEL[(idx + 1) % SLEEP_LABEL.length]);
+                    android.provider.Settings.System.SCREEN_OFF_TIMEOUT, ms);
+            toast("自动关屏：" + SLEEP_LABEL[idx]);
         } catch (Throwable t) {
             toast("改不了（缺 WRITE_SETTINGS：" + t.getClass().getSimpleName() + "）");
         }
@@ -79,9 +95,19 @@ public class SettingsHomeActivity extends V3Shell {
     {
         body.removeAllViews();
 
+        /* 1024dp 的屏上不该让设置项铺满整行：内容限宽 720dp 居中，两侧留白 */
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int cw = Math.min(Ui4.dp(this, 820),
+                getResources().getDisplayMetrics().widthPixels - Ui4.dp(this, 48));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(cw,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.gravity = Gravity.CENTER_HORIZONTAL;
+        body.addView(content, clp);
+
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.HORIZONTAL);
-        body.addView(grid, new LinearLayout.LayoutParams(
+        content.addView(grid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout colL = new LinearLayout(this);
@@ -106,7 +132,7 @@ public class SettingsHomeActivity extends V3Shell {
         String active = s.modelsActive
                 ? (ModelStore.vendorName(s.modelsVendor) + " · " + s.modelsModel)
                 : "未配置";
-        LinearLayout row = groupRow(0, "大模型配置", active + " · " + s.modelsCount + " 套");
+        LinearLayout row = groupRow(0, "大模型配置", active);
         row.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 startActivity(new Intent(SettingsHomeActivity.this, ModelConfigActivity.class));
@@ -127,7 +153,7 @@ public class SettingsHomeActivity extends V3Shell {
         /* ---- voice ---- */
         addLabel(colR, Ui4.I_MIC, "语音");
         LinearLayout vc = Ui4.card(this);
-        LinearLayout vr = groupRow(0, "语音唤醒", "唤醒词「天猫精灵」· 原厂引擎");
+        LinearLayout vr = groupRow(0, "语音唤醒", "唤醒词「天猫精灵」");
         vr.addView(Ui4.toggle(this, wakeOn, new Runnable() {
             public void run() { writeFlag(VOICE_PATH, "wake", wakeOn[0]);
                 toast(wakeOn[0] ? "语音唤醒已开" : "语音唤醒已关（仅记录偏好，引擎由后台控制）"); }
@@ -140,7 +166,7 @@ public class SettingsHomeActivity extends V3Shell {
         }));
         vc.addView(cr);
         LinearLayout vol = groupRow(Ui4.I_VOLUME, "播报音量",
-                "与原厂 TTS 共用同一音量 · 由设备音量键控制");
+                "与原厂 TTS 共用 · 用音量键调");
         vol.addView(Ui4.text(this, "70%", Ui4.T_BODY_SM, Ui4.text2(this)));
         vc.addView(vol);
         colR.addView(vc);
@@ -148,7 +174,7 @@ public class SettingsHomeActivity extends V3Shell {
         /* ---- appearance (theme) ---- */
         addLabel(colL, Ui4.I_PALETTE, "外观");
         LinearLayout tc = Ui4.card(this);
-        LinearLayout tr = groupRow(0, "主题模式", "儿童友好 / 简洁，共用同一套功能");
+        LinearLayout tr = groupRow(0, "主题模式", "儿童友好 / 简洁");
         LinearLayout seg = Ui4.seg(this, new String[]{"儿童友好", "简洁"},
                 new boolean[]{ !Ui4.isCalm(), Ui4.isCalm() },
                 new java.lang.Runnable[]{
@@ -169,12 +195,12 @@ public class SettingsHomeActivity extends V3Shell {
         LinearLayout.LayoutParams dwp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dwp.topMargin = Ui4.dp(this, 10);
-        body.addView(devWrap, dwp);
+        content.addView(devWrap, dwp);
         addLabel(devWrap, Ui4.I_POWER, "设备");
         LinearLayout dc = Ui4.card(this);
         /* T9-18: the app drawer that replaces EasyTouch's overlay */
         LinearLayout ar = groupRow(Ui4.I_SKILLS, "应用管理",
-                "本机 " + launchableCount() + " 个应用，点一下就能打开");
+                "本机 " + launchableCount() + " 个应用");
         ar.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 startActivity(new Intent(SettingsHomeActivity.this, AppListActivity.class));
@@ -192,16 +218,17 @@ public class SettingsHomeActivity extends V3Shell {
          * MarketMainActivity 必须带 data URI 启动：onDataLoaded() 里会取
          * getIntent().getData().getQueryParameter("tabName")，data 为 null 直接 NPE。 */
         LinearLayout mk = groupRow(Ui4.I_SETTINGS, "应用商店",
-                "原厂精灵商店 · 浏览和安装其他应用");
+                "原厂精灵商店");
         mk.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { openFactoryMarket(); }
         });
         dr1.addView(mk, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         /* T9-46：自动关屏时长（写 system 设置 SCREEN_OFF_TIMEOUT，和框架超时同一份数据） */
-        LinearLayout sl = groupRow(0, "自动关屏", "无操作多久后自动黑屏 · 当前 " + sleepLabel());
+        LinearLayout sl = groupRow(0, "自动关屏", "无操作后自动黑屏");
+        sl.addView(Ui4.text(this, sleepLabel() + "  ›", Ui4.T_BODY_SM, Ui4.text2(this)));
         sl.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { cycleSleep(); }
+            public void onClick(View v) { pickSleep(); }
         });
         LinearLayout dr2 = new LinearLayout(this);
         dr2.setOrientation(LinearLayout.HORIZONTAL);
@@ -210,7 +237,7 @@ public class SettingsHomeActivity extends V3Shell {
         d2lp.rightMargin = Ui4.dp(this, 8);
         dr2.addView(sl, d2lp);
         dc.addView(dr2);
-        LinearLayout br = groupRow(0, "开机自启", "开机就能用（由系统 init 脚本控制）");
+        LinearLayout br = groupRow(0, "开机自启", "由系统 init 脚本控制");
         br.addView(Ui4.toggle(this, bootOn, new Runnable() {
             public void run() { writeFlag(VOICE_PATH, "boot", bootOn[0]);
                 toast("偏好已保存"); }
@@ -230,7 +257,7 @@ public class SettingsHomeActivity extends V3Shell {
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nlp.topMargin = Ui4.dp(this, 14);
-        body.addView(note, nlp);
+        content.addView(note, nlp);
     }
 
     void addLabel(LinearLayout into, int icon, String s)
