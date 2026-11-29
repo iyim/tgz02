@@ -73,6 +73,19 @@ public final class Music {
     private static volatile String confBase = "";
     private static volatile String confToken = "";
     private static volatile String confQuality = "";
+    /** T9-27: "local" = 酷狗协议在设备上直连（默认）；"lan" = 走 PC 上的 python 服务 */
+    private static volatile String confBackend = "";
+
+    /** true = 设备自己跟酷狗通信，不需要 PC */
+    static boolean local(Context c) {
+        String b = confBackend(c);
+        return !"lan".equalsIgnoreCase(b);
+    }
+
+    static String confBackend(Context c) {
+        readConf(c);
+        return TextUtils.isEmpty(confBackend) ? "local" : confBackend;
+    }
 
     private static void readConf(Context c)
     {
@@ -82,7 +95,7 @@ public final class Music {
             long stamp = f.lastModified() * 31 + f.length();
             if (stamp == confStamp) return;
             String text = Music.Api.readAll(new java.io.FileInputStream(f));
-            String b = "", t = "", q = "";
+            String b = "", t = "", q = "", bk = "";
             String[] rows = text.split("\n");
             for (int i = 0; i < rows.length; i++) {
                 String row = rows[i].trim();
@@ -94,10 +107,12 @@ public final class Music {
                 if (k.equals("base") || k.equals("url")) b = v;
                 else if (k.equals("token")) t = v;
                 else if (k.equals("quality")) q = v;
+                else if (k.equals("backend")) bk = v;
             }
             confBase = b;
             confToken = t;
             confQuality = q;
+            confBackend = bk;
             confStamp = stamp;
         } catch (Throwable ignored) { }
     }
@@ -316,6 +331,7 @@ public final class Music {
     public static final class Api {
 
         public static boolean loggedIn(Context c) {
+            if (local(c)) return KgClient.get(c).loggedIn();
             try {
                 JSONObject o = get(c, "/api/session");
                 return o != null && o.optBoolean("logged_in", false);
@@ -325,6 +341,11 @@ public final class Music {
         }
 
         public static String sessionName(Context c) {
+            if (local(c)) {
+                KgClient k = KgClient.get(c);
+                if (!k.loggedIn()) return "";
+                return k.nickname() + (k.vipType() > 0 ? " · 会员" : "");
+            }
             try {
                 JSONObject o = get(c, "/api/session");
                 if (o == null) return "";
@@ -337,6 +358,7 @@ public final class Music {
         }
 
         public static List<Track> search(Context c, String kw, int page) {
+            if (local(c)) return KgClient.get(c).search(kw, page);
             ArrayList<Track> out = new ArrayList<Track>();
             try {
                 JSONObject o = get(c, "/api/search?kw=" + enc(kw) + "&page=" + page);
@@ -351,6 +373,7 @@ public final class Music {
         }
 
         public static List<Playlist> playlists(Context c) {
+            if (local(c)) return KgClient.get(c).playlists();
             ArrayList<Playlist> out = new ArrayList<Playlist>();
             try {
                 JSONObject o = get(c, "/api/me/playlists");
@@ -371,6 +394,7 @@ public final class Music {
         }
 
         public static List<Track> tracks(Context c, String gcid, int limit) {
+            if (local(c)) return KgClient.get(c).tracks(gcid, limit);
             ArrayList<Track> out = new ArrayList<Track>();
             try {
                 String path = "/api/me/tracks?limit=" + limit;
@@ -401,6 +425,7 @@ public final class Music {
         }
 
         public static Play resolvePlay(Context c, Track t, String quality) {
+            if (local(c)) return KgClient.get(c).play(t, quality);
             Play out = new Play();
             try {
                 String path = "/api/play?hash=" + enc(t.hash) + "&quality="
@@ -432,6 +457,12 @@ public final class Music {
 
         public static Login qrStart(Context c) {
             Login out = new Login();
+            if (local(c)) {
+                KgClient.Qr q = KgClient.get(c).qrStart();
+                out.key = q.key;
+                out.url = q.url;
+                return out;
+            }
             try {
                 JSONObject o = get(c, "/api/login/qr");
                 if (o == null) return out;
@@ -446,6 +477,12 @@ public final class Music {
         /** status: 0/1 waiting, 2 scanned (waiting for confirm), 4 confirmed */
         public static Login qrCheck(Context c, String key) {
             Login out = new Login();
+            if (local(c)) {
+                KgClient.Qr q = KgClient.get(c).qrCheck(key);
+                out.status = q.status;
+                out.loggedIn = q.loggedIn;
+                return out;
+            }
             try {
                 JSONObject o = get(c, "/api/login/qr/check?key=" + enc(key));
                 if (o == null) return out;
@@ -459,6 +496,10 @@ public final class Music {
         }
 
         public static boolean logout(Context c) {
+            if (local(c)) {
+                KgClient.get(c).logout();
+                return true;
+            }
             try {
                 JSONObject o = get(c, "/api/logout");
                 return o != null && o.optBoolean("ok", false);
@@ -469,6 +510,13 @@ public final class Music {
 
         /** {nickname, vipType, userId} of the service's current session */
         public static String[] account(Context c) {
+            if (local(c)) {
+                KgClient k = KgClient.get(c);
+                if (!k.loggedIn()) return new String[] { "", "", "" };
+                k.sessionCheck(false);
+                return new String[] { k.nickname(), String.valueOf(k.vipType()),
+                        String.valueOf(k.userId()) };
+            }
             try {
                 JSONObject o = get(c, "/api/session");
                 if (o == null) return new String[] { "", "", "" };
@@ -481,7 +529,9 @@ public final class Music {
             }
         }
 
-        public static Lrc lyric(Context c, Track t) {            try {
+        public static Lrc lyric(Context c, Track t) {
+            if (local(c)) return KgClient.get(c).lyric(t);
+            try {
                 String path = "/api/lyric?hash=" + enc(t.hash);
                 if (t.durationSec > 0) path += "&duration=" + t.durationSec;
                 JSONObject o = get(c, path);
