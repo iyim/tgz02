@@ -1,0 +1,100 @@
+# T9-40 device acceptance -- LLM-first intent chain (music as the first full slice)
+
+Device 192.168.1.9:5555, Android 8.1 / armeabi-v7a. Worker sha256
+`56f2a61ac109bb116bb03ba7877c708ec6e60f255fd9abf77b6e87612f794ce4` (Magisk module overlay).
+APK unchanged this round: 1.13.3 (18), `ec5f14f0…` (no Java change in T9-40).
+Conf: `llm_intent_enabled=1 shadow=0 min_conf=450 timeout_ms=6000 max_ctx=3`.
+
+Chain under test: 原厂 ASR -> **大模型意图** -> 技能注册表校验 -> 本地执行（音乐）/ 原厂执行（音量/天气/闹钟）
+
+## V1 「给我放一首周杰伦的歌」 PASS (LLM 主路径)
+
+```
+11:03:10 llm intent: skill=music.play intent=music.play rule=llm:music.play arg=play
+         query=周杰伦 conf=950 owner=local ms=1626 -> route=skill
+11:03:10 skill music: play q=周杰伦 (llm query)
+11:03:12 T925MUSIC: playing: 发如雪 dur=296453ms
+```
+模型抽出了歌手（不是关键词表里的写法），本地照常执行。
+
+## V1b 「我想听点适合睡觉的音乐」 PASS
+
+```
+11:11:54 route=skill rule=llm:music.play arg=play
+11:11:54 skill music: play q=适合睡觉的音乐 (llm query)
+11:11:56 T925MUSIC: playing: 冬眠
+```
+这是任务书里点名的例子：没有为它加任何关键词。
+
+## V2 「换一首」（上下文指代） PASS
+
+```
+11:03:47 llm intent: skill=music.ctrl arg=next conf=860 ms=2515 -> route=skill
+```
+上一轮上下文里有"放了周杰伦"，模型把省略表达补成 next。
+
+## V3 「暂停」 PASS
+
+```
+11:04:12 llm/skill -> skill music: arg=pause
+11:04:12:914 player piid:23 state:paused
+```
+
+## V9 「换一首节奏快一点的」 PASS
+
+```
+11:14:27 llm intent: skill=music.ctrl arg=next conf=780 ms=4209 -> route=skill
+```
+
+## V4/V4b 「把声音调到30」 PASS（原厂快路径，见"时序例外"）
+
+```
+第一次（模型参与）：11:08:04 原厂 TTS "没问题，音量调到30了" 被守卫 DROP，音量没生效
+修复后：11:11:25 llm intent: skipped (factory-owned intent=volume rule=volume.set skill=volume.set)
+        11:11:25 route=native intent=volume rule=volume.set arg=set:30
+        STREAM_MUSIC = 30   （原厂执行，我方 0 次写入）
+```
+
+## V6 「明天天气怎么样」 PASS（原厂快路径）
+
+```
+11:12:27 skipped (factory-owned intent=weather) -> route=native intent=weather
+```
+
+## V7 「明天早上七点叫我起床」 PASS（原厂快路径）
+
+```
+11:12:52 skipped (factory-owned intent=alarm) -> route=native intent=alarm
+```
+
+## V5 「把冰箱门打开」（没有这个技能） PASS（追问，不执行）
+
+```
+11:05:10 llm intent: CLARIFY conf=200 ms=2834 -> asking, nothing executed
+```
+模型自评置信度低，直接把话问出来；没有任何技能被调用。
+
+## V8 模型超时（预算注入 300 ms） PASS（回落关键词，绝不猜）
+
+```
+11:13:24 registry: enabled=1 shadow=1 count=14 rules_hash=52bc09fe
+11:13:34 llm intent: TOO SLOW ms=1400 budget=300ms -> keyword fallback
+11:13:34 route=skill rule=music.ctrl arg=next  -> skill music: arg=next
+```
+
+## 期间发现并修掉的问题
+
+| # | 现象 | 根因 | 修法 |
+|---|---|---|---|
+| 1 | 11:00:14 归属闸门 why=lease，指令被拒 | 模型调用阻塞主循环 3.4 s，心跳变旧，租约窗口判定失败 | 执行前先 `own_heartbeat()` 续租 |
+| 2 | 11:04:42 模型给 `intent=volume.set` 但 `skill_id=none` → 掉进 AI 回答 | 模型习惯把意图名当技能名 | `intent` 命中注册表 id 时按注册表映射（仍只允许已注册能力） |
+| 3 | `skill_disabled` 拦住 volume/weather | 注册表只给 local 技能配了开关，factory 条目默认关 | factory 且 enable_key 为空的条目默认常开（只影响目录可见性） |
+| 4 | 11:08:04 原厂"音量调到30了"被 DROP，音量没生效 | 原厂 2 s 就播答案，模型要 3 s，放行标记晚了 | **时序例外**：原厂能力仍走关键词快路径（立即发布行标记），模型只旁路；本地技能/AI 走模型主路径 |
+| 5 | 参数 Schema 读不到（`param_count==0`） | 参数表按 id 现取，从未挂到 sk_desc 上 | 新增 `sk_registry_params()` 访问器，目录/校验同源 |
+
+## 未验证 / 下一轮
+
+- 真实断网（本机 adb 走 WiFi，关网会断调试通道）：用预算注入覆盖了同一条失败分支。
+- 应用控制：注册表里还没有 app.launch 之类条目，本轮不涉及。
+- `status.public.json` 里的 llm 计数器尚未导出（日志已全量可查）。
+- 多轮上下文上限 3 条，超过后更早的指代不参与（设计如此，未做长会话验证）。

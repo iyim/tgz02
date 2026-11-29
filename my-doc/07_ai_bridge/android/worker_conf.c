@@ -271,6 +271,37 @@ static int wc_apply(t6b_config *cfg, const char *key, const char *val, char *err
         cfg->skill_device_status = iv;
         return 0;
     }
+    /* T9-40：大模型统一意图识别。
+     *   llm_intent_enabled=1   主路径（模型选技能，本地校验后执行）
+     *   llm_intent_shadow=1    只观察：跑模型、记差异，不改行为
+     *   llm_intent_min_conf    千分比，低于它转追问（默认 450）
+     *   llm_intent_timeout_ms  预算（适配层用自己的超时，这里用于判定"太慢就放弃"）
+     *   llm_intent_max_ctx     带几轮上文（0/1 表示只带本轮） */
+    if (strcmp(key, "llm_intent_enabled") == 0) {
+        if (wc_bool(val, &iv) != 0) goto bad;
+        cfg->llm_intent_enabled = iv;
+        return 0;
+    }
+    if (strcmp(key, "llm_intent_shadow") == 0) {
+        if (wc_bool(val, &iv) != 0) goto bad;
+        cfg->llm_intent_shadow = iv;
+        return 0;
+    }
+    if (strcmp(key, "llm_intent_min_conf") == 0) {
+        if (wc_int(val, 0, 1000, &iv) != 0) goto bad;
+        cfg->llm_intent_min_conf = iv;
+        return 0;
+    }
+    if (strcmp(key, "llm_intent_timeout_ms") == 0) {
+        if (wc_int(val, 200, 30000, &iv) != 0) goto bad;
+        cfg->llm_intent_timeout_ms = iv;
+        return 0;
+    }
+    if (strcmp(key, "llm_intent_max_ctx") == 0) {
+        if (wc_int(val, 0, 6, &iv) != 0) goto bad;
+        cfg->llm_intent_max_ctx = iv;
+        return 0;
+    }
     /* T9-16：自有闹钟技能开关（默认 1，由 t6b_config_defaults 设置；conf 里写 0 可关）。 */
     if (strcmp(key, "skill_alarm_enabled") == 0) {
         if (wc_bool(val, &iv) != 0) goto bad;

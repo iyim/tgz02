@@ -25,6 +25,7 @@
 #include "skill_manifest.h"
 #include "skill_ownership.h"    /* T9-29 P1：归属表 / 租约 / 回执（默认关） */
 #include "music_argv.h"         /* T9-30：音乐命令参数拼装（带容量检查） */
+#include "llm_intent.h"          /* T9-40：大模型统一意图识别（理解归模型，执行归本地） */
 #include "alarm_skill.h"
 #include "t7_dup.h"
 #include "talk_tap.h"
@@ -141,6 +142,19 @@ typedef struct {
     int          pend_skill_id;
     char         pend_skill_text[T8_SK_TEXT_MAX + 1]; /* T9-16：闹钟原文（skill 执行时用） */
     char         pend_skill_arg[64];      /* T9-38：结构化参数（music: play/pause/resume/next/prev） */
+    /* T9-40：大模型意图识别的上下文环与观测（只留文本摘要，不留模型回答） */
+    char         llm_hist[3][LII_TEXT_MAX];
+    int          llm_hist_n;
+    int          llm_hist_next;
+    char         llm_last_skill[LII_ID_MAX];
+    char         llm_query[LII_TEXT_MAX]; /* 模型抽取的检索词（音乐技能优先用它） */
+    unsigned long llm_calls;
+    unsigned long llm_ok;
+    unsigned long llm_clarify;
+    unsigned long llm_fallback;           /* 模型不可用/超时/格式错 -> 回兼容路径 */
+    unsigned long llm_reject;             /* 未注册技能/非法参数 */
+    unsigned long llm_skipped_factory;    /* 原厂能力的快路径（模型不参与，保时序） */
+    long long     llm_last_ms;
     t9_alarm_ctx al;                     /* T9-16：闹钟技能上下文 */
     char         gate_hold_path[T6B_PATH_MAX];
     char         route_publish_path[T6B_PATH_MAX];
@@ -2036,6 +2050,7 @@ static void t9_music_ui(void)
 
 static int t9_skill_music_exec(const t8_skill_req *req, t8_skill_result *res, void *ctx)
 {
+    t6b_worker *w = (t6b_worker *)ctx;
     const char *cmd;
     char q[192];
     int rc;
@@ -2050,8 +2065,7 @@ static int t9_skill_music_exec(const t8_skill_req *req, t8_skill_result *res, vo
      * 写 listen_hold 截止时间（守卫读到就把自动续听丢掉），并撤掉排队中的续听请求。
      * 唤醒词不受影响 —— 用户想说话仍然喊"天猫精灵"。
      * 放在技能里而不是路由分支：自测入口也能覆盖，且语义就是"这个技能要放歌"。 */
-    if (ctx != NULL) {
-        t6b_worker *w = (t6b_worker *)ctx;
+    if (w != NULL) {
         aiw_write_listen_hold(w, 60000, wu_now_ms());
         w->native_relisten_due_ms = 0;
         w->native_rel_waiting = 0;
@@ -2061,7 +2075,20 @@ static int t9_skill_music_exec(const t8_skill_req *req, t8_skill_result *res, vo
     cmd = (req->argc > 0 && req->argv[0][0] != '\0') ? req->argv[0] : "play";
 
     if (strcmp(cmd, "play") == 0) {
-        if (ir_music_query(req->text, q, sizeof(q)) > 0) {
+        /* T9-40：模型抽出来的检索词优先（"我想听点适合睡觉的音乐" -> 睡前）；
+         * 没有就回落到原文抽取（兼容老链路）。 */
+        if (w != NULL && w->llm_query[0] != '\0') {
+            snprintf(q, sizeof(q), "%s", w->llm_query);
+            rc = t9_music_am("play", q);
+            t9_music_ui();
+            if (rc != 0) {
+                snprintf(res->message, sizeof(res->message), "播放器叫不起来");
+                always("skill music: play failed (am exec) q=%s (llm query)", q);
+                return T8_SK_E_FAIL;
+            }
+            snprintf(res->message, sizeof(res->message), "好，播放%s", q);
+            always("skill music: play q=%s (llm query)", q);
+        } else if (ir_music_query(req->text, q, sizeof(q)) > 0) {
             rc = t9_music_am("play", q);
             t9_music_ui();
             if (rc != 0) {
@@ -2325,6 +2352,17 @@ static void aiw_registry_apply_config(sk_registry *r, const t6b_config *c)
     SK_SET_OWNER("device.status", (c->skill_device_status && c->skill_dispatch) ? SK_OWN_LOCAL : SK_OWN_AI);
     SK_SET_OWNER("time.query", (c->skill_time_enabled && c->skill_dispatch) ? SK_OWN_LOCAL : SK_OWN_FACTORY);
     SK_SET_OWNER("alarm.set", (c->skill_alarm_enabled && c->skill_dispatch) ? SK_OWN_LOCAL : SK_OWN_FACTORY);
+    /* T9-40：factory 技能的"启用"只表示"目录里可见"，执行仍在原厂。enable_key 为空的
+     * （volume.* / weather.query / screen.* / media.control / playback.stop / session.exit）
+     * 默认常开 —— 否则模型看不到这些能力，也无法把它们映射回已验证的原厂链路。 */
+    {
+        int fi;
+        for (fi = 0; fi < r->count; fi++) {
+            const sk_desc *fd = sk_registry_at(r, fi);
+            if (fd != NULL && fd->owner == SK_OWN_FACTORY && fd->enable_key == NULL)
+                (void)sk_registry_set_enabled(r, fi, 1);
+        }
+    }
     #undef SK_SET_ENABLE
     #undef SK_SET_OWNER
 }
@@ -3096,6 +3134,168 @@ static int aiw_route_to_factory(t6b_worker *w, ir_intent it, int classified)
     return w->cfg.route_native && route_intent_enabled(w, it);
 }
 
+/* ---------------- T9-40：大模型统一意图识别 ----------------
+ *
+ * 位置：ASR 文本 -> 这里 -> 结构化意图（intent / skill_id / 参数）-> 既有技能派发、归属闸门、
+ * 原厂放行标记。模型只负责"听懂"，执行永远由本地注册表与技能回调完成。
+ *
+ * 三条不能破的线：
+ *   1) 模型只能选注册表里存在且启用的 skill_id；owner 一律取自注册表，模型写的只进日志；
+ *   2) 模型失败/超时/坏 JSON/未注册技能/非法参数：**不猜**，回兼容关键词路径；关键词也不认
+ *      就落到 AI 回答或追问（T9-40 §5.5）；
+ *   3) 这一层不产生任何执行动作，只产出路由结果。
+ */
+
+static void aiw_llm_ctx_note(t6b_worker *w, const char *text)
+{
+    int slot;
+
+    if (w == NULL || text == NULL || text[0] == '\0') return;
+    slot = w->llm_hist_next % 3;
+    utf8_copy_trunc(w->llm_hist[slot], sizeof(w->llm_hist[slot]), text);
+    w->llm_hist_next = (w->llm_hist_next + 1) % 3;
+    if (w->llm_hist_n < 3) w->llm_hist_n++;
+}
+
+static int aiw_llm_ctx_render(const t6b_worker *w, char *out, size_t cap)
+{
+    size_t o = 0;
+    int i, n, start, take;
+
+    if (out == NULL || cap < 8) return 0;
+    out[0] = '\0';
+    if (w == NULL || w->cfg.llm_intent_max_ctx <= 0 || w->llm_hist_n <= 0) return 0;
+    take = w->llm_hist_n;
+    if (take > w->cfg.llm_intent_max_ctx) take = w->cfg.llm_intent_max_ctx;
+    if (take > 3) take = 3;
+    start = (w->llm_hist_next - take + 3) % 3;
+    for (i = 0; i < take; i++) {
+        const char *t = w->llm_hist[(start + i) % 3];
+
+        n = snprintf(out + o, cap - o, "%s人: %s", o ? "\n" : "", t);
+        if (n < 0 || (size_t)n >= cap - o) { out[o] = '\0'; return (int)o; }
+        o += (size_t)n;
+    }
+    if (w->llm_last_skill[0] != '\0') {
+        n = snprintf(out + o, cap - o, "\n上轮执行: %s", w->llm_last_skill);
+        if (n > 0 && (size_t)n < cap - o) o += (size_t)n;
+    }
+    return (int)o;
+}
+
+/* 返回 0 = 没有模型结论（调用方保留关键词结果）
+ *      1 = 有结论（ir/classified 已改写；skill_id=none 时 classified=0 交给 AI）
+ *      2 = 要追问（pend_refusal 已写好一句话，不执行任何技能） */
+static int aiw_llm_stage(t6b_worker *w, const t6b_utt *slot, ir_result *ir, int *classified)
+{
+    static char cat[LII_CATALOG_MAX];
+    static char prompt[LII_PROMPT_MAX];
+    static char esc[LII_PROMPT_MAX * 2];
+    static char msgs[LII_PROMPT_MAX * 2 + 64];
+    static char resp[4096];
+    char hist[256];
+    lii_result r;
+    mcall_meta meta;
+    size_t rlen = 0;
+    long long t0;
+    int rc, n;
+
+    if (w == NULL || slot == NULL || ir == NULL || classified == NULL) return 0;
+    if (!w->cfg.llm_intent_enabled && !w->cfg.llm_intent_shadow) return 0;
+    if (w->reg.count <= 0) {
+        always("llm intent: registry not initialised -> keyword path (model may not invent skills)");
+        return 0;
+    }
+    if (sk_registry_catalog_text(&w->reg, cat, sizeof(cat)) < 0) {
+        always("llm intent: catalog build failed -> keyword path");
+        return 0;
+    }
+    (void)aiw_llm_ctx_render(w, hist, sizeof(hist));
+    aiw_llm_ctx_note(w, slot->text);          /* 上下文总是记录，模型失败也一样 */
+    if (lii_build_prompt(cat, hist, slot->text, prompt, sizeof(prompt)) < 0) {
+        always("llm intent: prompt too long -> keyword path");
+        return 0;
+    }
+    wu_json_escape(esc, sizeof(esc), prompt);
+    n = snprintf(msgs, sizeof(msgs), "[{\"role\":\"user\",\"content\":\"%s\"}]", esc);
+    if (n < 0 || (size_t)n >= sizeof(msgs)) {
+        always("llm intent: message too long -> keyword path");
+        return 0;
+    }
+
+    memset(&meta, 0, sizeof(meta));
+    mcall_meta_init(&meta);
+    t0 = wu_now_ms();
+    rc = mp_send_text(&w->mp, msgs, resp, sizeof(resp), &rlen, &meta);
+    t0 = wu_now_ms() - t0;
+    w->llm_last_ms = t0;
+    w->llm_calls++;
+
+    if (rc != 0) {
+        w->llm_fallback++;
+        always("llm intent: event=%s model FAILED ms=%lld http=%d class=%s detail=%s "
+               "-> keyword fallback (no guessing)", slot->event_id, t0, meta.http_status,
+               meta.err_class[0] != '\0' ? meta.err_class : "-",
+               meta.err_detail[0] != '\0' ? meta.err_detail : "-");
+        return 0;
+    }
+    if (w->cfg.llm_intent_timeout_ms > 0 && t0 > w->cfg.llm_intent_timeout_ms) {
+        w->llm_fallback++;
+        always("llm intent: event=%s TOO SLOW ms=%lld budget=%dms -> keyword fallback",
+               slot->event_id, t0, w->cfg.llm_intent_timeout_ms);
+        return 0;
+    }
+
+    lii_parse(resp, &w->reg, w->cfg.llm_intent_min_conf, &r);
+    if (!r.ok) {
+        w->llm_reject++;
+        always("llm intent: event=%s REJECT reason=%s skill=%s intent=%s ms=%lld "
+               "-> keyword fallback (model output is not trusted)", slot->event_id,
+               r.error, r.skill_id[0] != '\0' ? r.skill_id : "-",
+               r.intent[0] != '\0' ? r.intent : "-", t0);
+        return 0;
+    }
+
+    if (w->cfg.llm_intent_shadow && !w->cfg.llm_intent_enabled) {
+        always("llm intent SHADOW: event=%s ms=%lld model_skill=%s model_intent=%s conf=%d "
+               "clarify=%d keyword_intent=%s keyword_ruled=%d (behaviour unchanged)",
+               slot->event_id, t0, r.skill_id, r.intent[0] != '\0' ? r.intent : "-",
+               r.confidence_pm, r.need_clarify, ir_intent_name(ir->intent), *classified);
+        return 0;
+    }
+
+    w->llm_ok++;
+    if (r.need_clarify) {
+        w->llm_clarify++;
+        utf8_copy_trunc(w->pend_refusal, sizeof(w->pend_refusal), r.clarify);
+        always("llm intent: event=%s CLARIFY conf=%d ms=%lld -> asking, nothing executed",
+               slot->event_id, r.confidence_pm, t0);
+        return 2;
+    }
+    if (strcmp(r.skill_id, "none") == 0) {
+        *classified = 0;
+        w->llm_last_skill[0] = '\0';
+        always("llm intent: event=%s skill=none intent=%s conf=%d ms=%lld -> AI path",
+               slot->event_id, r.intent[0] != '\0' ? r.intent : "-", r.confidence_pm, t0);
+        return 1;
+    }
+    if (!lii_to_ir(&r, &w->reg, ir)) {
+        w->llm_reject++;
+        always("llm intent: event=%s REJECT cannot map skill=%s to a route (intent=%s) ms=%lld",
+               slot->event_id, r.skill_id, r.intent[0] != '\0' ? r.intent : "-", t0);
+        return 0;
+    }
+    *classified = 1;
+    snprintf(w->llm_last_skill, sizeof(w->llm_last_skill), "%s", r.skill_id);
+    if (r.query[0] != '\0') utf8_copy_trunc(w->llm_query, sizeof(w->llm_query), r.query);
+    always("llm intent: event=%s skill=%s intent=%s rule=%s arg=%s query=%s conf=%d owner=%s "
+           "(model_owner_ignored=%d) ms=%lld -> route=skill", slot->event_id, r.skill_id,
+           r.intent[0] != '\0' ? r.intent : "-", ir->rule, ir->arg[0] != '\0' ? ir->arg : "-",
+           r.query[0] != '\0' ? r.query : "-", r.confidence_pm, sk_owner_name(r.owner),
+           r.model_owner_suggested, t0);
+    return 1;
+}
+
 static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
 {
     t6b_utt *slot;
@@ -3119,11 +3319,45 @@ static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
     w->pend_refusal[0] = '\0';           /* T9-30：新事件先清掉上一条的拒绝话术 */
     w->pend_silent = 0;
     classified = ir_classify(slot->text, &ir);
-    sk_id = skill_claim_id(w, slot->session, &ir, classified, &sk_req);
+    /* T9-40：大模型统一意图识别（主路径）。模型只给"理解结果"，执行仍在本地：
+     * 它产出的仍是 ir（intent/rule/arg），后面 skill_claim_id / 归属闸门 / 放行标记
+     * 一行都没变。返回 2 = 追问，此时不执行任何技能，只把话说出来。 */
+    w->llm_query[0] = '\0';
+    {
+        /* T9-40 的**时序例外**：原厂能力（音量/天气/闹钟/关屏/播放控制）必须由原厂按它自己的
+         * 时钟回答 —— 真机实测：模型要 3 秒，原厂 2 秒就把答案播了，守卫那时还没看到我们的
+         * 放行标记，于是把原厂答案 DROP 掉（11:08:04 "没问题，音量调到30了" 被丢，音量没生效）。
+         * 所以这一类保持既有快路径（关键词判定 -> 立刻发布行标记），模型只旁路观察；
+         * 其余（本地技能 / AI 能力）全部走大模型主路径。 */
+        const char *fid = NULL;
+        int factory_first = 0;
+
+        if (classified && w->reg_active &&
+            sk_registry_owner_of_intent(&w->reg, ir.intent, &fid) == SK_OWN_FACTORY) {
+            factory_first = 1;
+        }
+        if (factory_first) {
+            w->llm_skipped_factory++;
+            sk_id = skill_claim_id(w, slot->session, &ir, classified, &sk_req);
+            always("llm intent: event=%s skipped (factory-owned intent=%s rule=%s skill=%s) -> "
+                   "fast native path keeps the factory answer on its own clock",
+                   slot->event_id, ir_intent_name(ir.intent), ir.rule,
+                   fid != NULL ? fid : "-");
+        } else if (aiw_llm_stage(w, slot, &ir, &classified) == 2) {
+            sk_id = 0;
+        } else {
+            sk_id = skill_claim_id(w, slot->session, &ir, classified, &sk_req);
+        }
+    }
 
     /* T9-29 P1：归属闸门。归属表生效时必须先证明"hook 会 TAKE 且这一条归我"，
      * 否则不执行（I1 不双执行）。拒绝后不硬造回答：让后面的 native/AI 分支去接手，
      * 这与 T9_28 "不静默" 的要求一致。 */
+    /* T9-40：大模型这次调用会把主循环阻塞 2-4 秒，心跳可能因此变旧，归属闸门的
+     * "租约还剩 2 个心跳" 就会把这条指令拒掉（真机 11:00:14 why=lease）。执行前先续一次租，
+     * 心跳本身有时间间隔保护，这里不会变成"每条都写盘"。 */
+    if (w->own_on) (void)own_heartbeat(&w->own, now_ms);
+
     if (w->own_on && sk_id != 0) {
         const char *why = NULL;
         long long oms = wu_now_ms();
@@ -4131,6 +4365,13 @@ void t6b_config_defaults(t6b_config *c)
     c->skill_alarm_enabled = 1;                    /* T9-16：默认开 */
     c->skill_music_enabled = 1;                    /* T9-25：默认开（自有原生播放器） */
     c->skill_time_enabled = 1;                     /* T9-19d：默认开；写 0 交回原厂播报 */
+    /* T9-40：大模型统一意图识别默认关闭（关闭时关键词规则逐字节照旧）。
+     * 打开后是主路径；shadow 只观察；置信度不足转追问。 */
+    c->llm_intent_enabled = 0;
+    c->llm_intent_shadow = 0;
+    c->llm_intent_min_conf = 450;
+    c->llm_intent_timeout_ms = 6000;
+    c->llm_intent_max_ctx = 3;
     /* T9-23：模型配置只有一份（App 的 models.json）。为 1 时若 models.json 缺失/无效，
      * worker 明确失败退出，绝不静默退回 mock —— 否则用户会以为在用真模型。 */
     c->models_required = 1;

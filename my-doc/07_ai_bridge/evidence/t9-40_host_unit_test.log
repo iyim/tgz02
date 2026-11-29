@@ -1,0 +1,68 @@
+﻿# T9-40 host unit test -- llm_intent (the same code the ARM worker links)
+# gcc: C:\TDM-GCC-64\bin\gcc.exe
+== gcc ==
+
+== run ==
+ok   catalog empty when nothing enabled
+ok   catalog has music.play
+ok   catalog carries params
+ok   catalog carries examples
+ok   1 ok
+ok   1 skill = "music.play"
+ok   1 query = "周杰伦"
+ok   1 owner from registry = local
+ok   1 to_ir
+ok   1 ir.intent music = 11
+ok   1 ir.arg = "play"
+ok   1 ir.complete
+ok   2 ok
+ok   2 to_ir
+ok   2 ir.arg next = "next"
+ok   3 ok (clarify is not an error)
+ok   3 need_clarify
+ok   3 clarify text present
+ok   3 to_ir refuses while clarifying
+ok   4 rejected
+ok   4 reason = "unknown_skill"
+ok   5 rejected
+ok   5 reason = "param_enum"
+ok   6 rejected
+ok   6 reason = "param_range"
+ok   7 ok
+ok   7 owner from registry = factory
+ok   7 to_ir
+ok   7 ir.arg set:30 = "set:30"
+ok   8 rejected
+ok   8 reason = "param_unsafe"
+ok   9 ok
+ok   9 need_clarify on low confidence
+ok   10 ok
+ok   10 skill none = "none"
+ok   10 owner ai
+ok   11 parsed through prose
+ok   11 action prev = "prev"
+ok   12 rejected
+ok   12 reason = "no_json"
+ok   13 ok
+ok   13 registry wins over model owner
+ok   13 model owner recorded
+ok   14 rejected
+ok   14 reason = "skill_disabled"
+ok   15 ok
+ok   15 need_clarify
+ok   15 clarification = "你想听谁的歌？"
+ok   16 catalog ready
+ok   16 prompt built
+ok   16 prompt has catalog id
+ok   16 prompt has user text
+ok   16 prompt has history
+ok   16 prompt has schema
+ok   16 prompt refuses shell by rule
+ok   17 ok
+ok   17 mapped skill = "volume.set"
+ok   17 mapping recorded
+ok   17 to_ir
+ok   17 ir.arg = "set:30"
+
+checks=60 failed=0
+exit: 0

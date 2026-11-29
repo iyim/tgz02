@@ -77,6 +77,23 @@ static const sk_param SK_PARAMS_MUSIC_CTRL[] = {
 static const sk_param SK_PARAMS_DEVICE[] = {
     { "", SKP_STR, 0, 0, 0, 0, {{0}}, 0 }
 };
+/* T9-40：大模型只能按这张表填参数。这里补上原厂能力的参数声明，
+ * 让"模型选技能 + 填参数"和"本地校验"共用同一份 Schema，不再各处硬编码。 */
+static const sk_param SK_PARAMS_VOLUME_SET[] = {
+    { "percent", SKP_INT, 1, 0, 100, 0, {{0}}, 0 }
+};
+static const sk_param SK_PARAMS_VOLUME_STEP[] = {
+    { "direction", SKP_ENUM, 1, 0, 0, 0, { "up", "down" }, 2 }
+};
+static const sk_param SK_PARAMS_VOLUME_MUTE[] = {
+    { "on", SKP_ENUM, 1, 0, 0, 0, { "on", "off" }, 2 }
+};
+static const sk_param SK_PARAMS_WEATHER[] = {
+    { "city", SKP_STR, 0, 0, 0, 24, {{0}}, 0 }
+};
+static const sk_param SK_PARAMS_ALARM[] = {
+    { "when", SKP_STR, 0, 0, 0, 48, {{0}}, 0 }
+};
 
 #define SK_COUNT ((int)(sizeof(SK_TABLE) / sizeof(SK_TABLE[0])))
 
@@ -87,6 +104,11 @@ static const sk_param *sk_params_for(const char *id, int *n)
     if (strcmp(id, "music.play") == 0)  { if (n) *n = 1; return SK_PARAMS_MUSIC_PLAY; }
     if (strcmp(id, "music.ctrl") == 0)  { if (n) *n = 1; return SK_PARAMS_MUSIC_CTRL; }
     if (strcmp(id, "device.status") == 0) return SK_PARAMS_DEVICE;
+    if (strcmp(id, "volume.set") == 0)  { if (n) *n = 1; return SK_PARAMS_VOLUME_SET; }
+    if (strcmp(id, "volume.step") == 0) { if (n) *n = 1; return SK_PARAMS_VOLUME_STEP; }
+    if (strcmp(id, "volume.mute") == 0) { if (n) *n = 1; return SK_PARAMS_VOLUME_MUTE; }
+    if (strcmp(id, "weather.query") == 0) { if (n) *n = 1; return SK_PARAMS_WEATHER; }
+    if (strcmp(id, "alarm.set") == 0)   { if (n) *n = 1; return SK_PARAMS_ALARM; }
     return NULL;
 }
 
@@ -376,7 +398,104 @@ int sk_registry_claim(const sk_registry *r, ir_intent it, const char *arg)
     return sk_registry_find(r, id);
 }
 
+/* T9-40：把某条技能的参数 Schema 取出来（编译期表 + sk_params_for 同源）。
+ * 为什么需要访问器：参数表是按 id 现取的，sk_desc 里的 params 数组是空的，
+ * 之前只有 rules_hash 用得到它；大模型时代的校验/目录必须读同一份声明。 */
+const sk_param *sk_registry_params(const sk_registry *r, int idx, int *count)
+{
+    const sk_desc *d;
+
+    if (count != NULL) *count = 0;
+    if (r == NULL) return NULL;
+    d = sk_registry_at(r, idx);
+    if (d == NULL) return NULL;
+    return sk_params_for(d->id, count);
+}
 /* ---------------- 状态快照 ---------------- */
+
+/*
+ * T9-40：给大模型看的"能力目录"（精简、只含已启用技能）。
+ * 一行一个技能：id | 标题 | 描述 | 参数 | 例句
+ * 为什么在这里生成：能力目录必须和注册表**同源**，否则模型会选到不存在的技能，
+ * 或者参数名和本地校验不一致。模型只看这个目录，看不到函数名/路径。
+ */
+int sk_registry_catalog_text(const sk_registry *r, char *out, size_t cap)
+{
+    size_t o = 0;
+    int i, n;
+
+    if (out == NULL || cap < 32) return -1;
+    out[0] = '\0';
+    if (r == NULL) return -1;
+
+    for (i = 0; i < r->count; i++) {
+        const sk_desc *d = sk_registry_at(r, i);
+        const sk_param *ps;
+        const char *exs[SK_EX_MAX];
+        int pi, ei, ec, pn = 0;
+
+        if (d == NULL || !sk_registry_enabled(r, i)) continue;
+
+        n = snprintf(out + o, cap - o, "%s%s | %s | %s | params:",
+                     o > 0 ? "\n" : "", d->id, sk_registry_title(r, i),
+                     sk_registry_desc(r, i));
+        if (n < 0 || (size_t)n >= cap - o) return -1;
+        o += (size_t)n;
+
+        ps = sk_registry_params(r, i, &pn);
+        if (pn <= 0) {
+            n = snprintf(out + o, cap - o, " -");
+            if (n < 0 || (size_t)n >= cap - o) return -1;
+            o += (size_t)n;
+        }
+        for (pi = 0; pi < pn; pi++) {
+            const sk_param *p = &ps[pi];
+
+            if (p->name[0] == '\0') continue;
+            n = snprintf(out + o, cap - o, " %s:%s", p->name,
+                         (p->type == SKP_ENUM) ? "enum("
+                                               : ((p->type == SKP_INT) ? "int(" : "str("));
+            if (n < 0 || (size_t)n >= cap - o) return -1;
+            o += (size_t)n;
+
+            if (p->type == SKP_ENUM) {
+                for (ei = 0; ei < p->enum_count; ei++) {
+                    n = snprintf(out + o, cap - o, "%s%s", ei ? "/" : "", p->enums[ei]);
+                    if (n < 0 || (size_t)n >= cap - o) return -1;
+                    o += (size_t)n;
+                }
+            } else if (p->type == SKP_INT) {
+                n = snprintf(out + o, cap - o, "%d..%d", p->min, p->max);
+                if (n < 0 || (size_t)n >= cap - o) return -1;
+                o += (size_t)n;
+            } else if (p->max_len > 0) {
+                n = snprintf(out + o, cap - o, "<=%d", p->max_len);
+                if (n < 0 || (size_t)n >= cap - o) return -1;
+                o += (size_t)n;
+            }
+            n = snprintf(out + o, cap - o, "%s)", p->required ? "!" : "?");
+            if (n < 0 || (size_t)n >= cap - o) return -1;
+            o += (size_t)n;
+        }
+
+        n = snprintf(out + o, cap - o, " | ex:");
+        if (n < 0 || (size_t)n >= cap - o) return -1;
+        o += (size_t)n;
+
+        ec = sk_registry_examples(r, i, exs, SK_EX_MAX);
+        if (ec <= 0) {
+            n = snprintf(out + o, cap - o, " -");
+            if (n < 0 || (size_t)n >= cap - o) return -1;
+            o += (size_t)n;
+        }
+        for (ei = 0; ei < ec; ei++) {
+            n = snprintf(out + o, cap - o, "%s%s", ei ? " / " : "", exs[ei]);
+            if (n < 0 || (size_t)n >= cap - o) return -1;
+            o += (size_t)n;
+        }
+    }
+    return (int)o;
+}
 
 int sk_registry_dump_json(const sk_registry *r, char *out, size_t cap)
 {

@@ -170,4 +170,12 @@ const char *sk_exec_name(sk_exec_id e);
 /* 状态快照（一行 JSON，不含正文）：{"count":..,"rules_hash":"..","loaded":..,"skills":[...]} */
 int  sk_registry_dump_json(const sk_registry *r, char *out, size_t cap);
 
+/* T9-40：给大模型用的精简能力目录（只含已启用技能，一行一个：
+ *   id | 标题 | 描述 | params: name:type(...)!? | ex: 例句 / 例句
+ * 与注册表同源，模型只能从这里选技能，看不到函数名/路径。 */
+int  sk_registry_catalog_text(const sk_registry *r, char *out, size_t cap);
+
+/* T9-40：读取某条技能的参数 Schema（编译期声明，运行期只读）。 */
+const sk_param *sk_registry_params(const sk_registry *r, int idx, int *count);
+
 #endif /* T9_29_SKILL_REGISTRY_H */

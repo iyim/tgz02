@@ -120,6 +120,14 @@ int         models_required;      /* T9-23：1 = 只认 models.json，缺失/无
     char        ownership_dir[T6B_PATH_MAX];     /* 空 = /data/misc/tgz02 */
     char        hook_build[24];                  /* 期望的 hook 构建指纹（空 = 不校验） */
     int         skill_device_status;
+    /* T9-40：大模型统一意图识别（主路径）。默认关；打开后可用 shadow 只观察不改行为。
+     *   理解归模型（intent/skill/参数），执行仍归本地注册表与技能回调；
+     *   模型给的 owner 只作建议，权限一律以注册表为准。 */
+    int         llm_intent_enabled;
+    int         llm_intent_shadow;
+    int         llm_intent_min_conf;      /* 千分比；低于它转成追问（默认 450） */
+    int         llm_intent_timeout_ms;    /* 保留：单次意图请求的预算（默认 6000） */
+    int         llm_intent_max_ctx;       /* 带几轮上文（默认 3；0 = 不带） */
     /* 可选：覆盖电池 capacity 路径（空 = 按候选列表自动探测，真机为 sysfs） */
     char        skill_battery_path[T8_SK_PATH_MAX];
     /* T8-15：免唤醒连续对话（一次唤醒、多轮、主动停止）。
