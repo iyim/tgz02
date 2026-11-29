@@ -1,0 +1,117 @@
+# T9-31 真实语音验收证据（PC 扬声器 -> 设备麦克风，设备无 AEC）
+
+时间：2026-11-29 08:41–08:52（设备本地时间）
+基线：70ec3193 + 本轮的"闸门拒绝后不再走 native"修复（0f527ff2 之后的工作区改动）
+设备：/system/tgz02/bin/ai_worker = 923f1f62…(T9-31 日志版), libtg_hook.so = 0efd29b3…
+配置：skill_registry_enabled=1 shadow=1；skill_ownership_enabled=1；skill_music_enabled=1；echo_filter=1
+接管：tg_injector --nlu-install + --nlu-on（见第五节：已改成开机自动）
+
+输入方式：宿主机用 SAPI（Microsoft Huihui, zh-CN）合成"天猫精灵"+指令两段 WAV，
+         PC 扬声器播放（音量 100），设备麦克风收到后走真实 KWS/ASR。
+
+---
+
+## 1) 「天猫精灵，播放周杰伦的晴天」 -> Hook TAKE, Worker 执行一次, 音乐播放
+
+hook:
+  08:43:18 tgl: ownership note: evid=t6-1040-1969498-g2 session=1969498 intent=music
+                    decision=take gen=1 state=active why=owner-local rules_hash=cea6602f
+ack:
+  {"gen":1,"state":"active","build":"dev","rules_hash":"cea6602f",
+   "decisions":[{"e":"t6-1040-1969498-g2","d":"take","t":202669}]}
+worker:
+  08:43:19 route=skill skill=music event=t6-1040-1969498-g2 session=1969498
+           rule=music.play arg=play (native routing skipped for this utterance)
+  08:43:19 skill ok: skill=music event=t6-1040-1969498-g2 code=OK took=1ms reply_bytes=30
+app:
+  08:43:19 T925MUSIC: cmd=play arg=周杰伦的晴天 vol=-1
+  08:43:20 T925MUSIC: playing: 晴天 dur=243989ms
+  08:43:20 audio: player piid:23 uid/pid:10071/1091 state:started
+  08:43:20 media_session: tg-music com.tgz02.voice/tg-music active=true
+
+判定：Hook 写的 evid 与 Worker 收到的 event **完全一致**；music.play 执行一次；音乐实际出声。
+
+## 2) 「天猫精灵，下一曲」 -> music.ctrl next
+
+hook:
+  08:43:57 ownership note: evid=t6-1040-1969507-g3 ... intent=music decision=take
+ack: decisions 追加 {"e":"t6-1040-1969507-g3","d":"take"}
+worker:
+  08:43:58 route=skill skill=music event=t6-1040-1969507-g3 rule=music.ctrl arg=next
+  08:43:58 skill ok: skill=music ... reply_bytes=24
+
+判定：切歌由本地技能执行一次；未出现原厂重复执行。
+
+## 3) 「天猫精灵，今天天气怎么样」 -> Hook PASS, 原厂回答, Worker 不重复
+
+hook:
+  08:44:0x ownership note: evid=t6-1040-1969516-g4 intent=weather decision=pass
+ack: {"e":"t6-1040-1969516-g4","d":"pass"}
+worker:
+  08:44:20 route=native intent=weather rule=weather.keyword event=t6-1040-1969516-g4
+           publish_seq=1 (factory answers; AI worker does not)
+
+判定：天气走原厂；Worker 没有第二条播报（无 refusal、无 route=skill）。
+
+## 4) 「天猫精灵，声音大一点」 -> 原厂音量链路
+
+hook:
+  08:44:47 ownership note: evid=t6-1040-1969530-g5 intent=volume decision=pass
+worker:
+  08:44:47 route=native intent=volume rule=volume.up arg=up ... publish_seq=2
+app:
+  08:44:48 T925MUSIC: volume set by user: 15     <- 音量确实被原厂改动（我们的守卫识别为单步变化）
+
+判定：音量仍由原厂执行；我们没有重复执行、没有抢话。
+
+## 5) 同一句话连说两遍（「播放稻香」x2） -> 两个不同 event_id，各自授权
+
+hook:
+  08:45:12 ownership note: evid=t6-1040-1969557-g6 session=1969557 decision=take
+  08:45:25 ownership note: evid=t6-1040-1969566-g7 session=1969566 decision=take
+ack: {"e":"...g6","d":"take"}, {"e":"...g7","d":"take"}
+worker:
+  08:45:13 route=skill event=t6-1040-1969557-g6 rule=music.play -> skill ok
+  08:45:26 route=skill event=t6-1040-1969566-g7 rule=music.play -> skill ok
+
+判定：event_id 不同、session 不同；第一条回执没有授权第二条（各自 match 自己的 evid）。
+
+## 6) 关闭音乐技能后点歌 -> 不静默、不双执行、有明确反馈
+
+配置：skill_music_enabled=0（重启生效）
+hook:
+  08:47:52 ownership note: evid=t6-1031-1968170-g1 intent=music decision=pass
+worker:
+  08:47:53 route=native intent=media rule=music.fallback_media arg=play
+           event=t6-1031-1968170-g1 publish_seq=1 (factory answers; AI worker does not)
+
+判定：音乐归 factory（技能关闭）→ Hook 放行 → 原厂给出"控制不了音箱里的应用"这一类明确回答；
+     Worker 不执行、不补第二句（无 route=skill、无 refusal）。
+
+---
+
+## 7) 本轮真机抓到的缺陷（已修）
+
+事件没有 Hook 决策时（回执缺失/事件错配），闸门拒绝后**仍**走了 music.fallback_media -> native：
+  ownership GATE: ... rejected (evid) -> SPEAKING a refusal
+  route=native intent=media rule=music.fallback_media ... (factory answers)
+= 我们说一句 + 原厂再说一句（双答）。修复：pend_refusal / pend_silent 置位时跳过回退与 native 路由。
+复测：`route=native` 对该事件计数 = 0，拒绝话术由 TTS 实际播出（tts/done/t9-31-synth-*.ok）。
+
+## 8) 运维级缺陷（已修）：NLU 接管不会被开机恢复
+
+现象：重启后 `tg_injector --nlu-status` = installed=0 takeover=0 mode=pass，
+      所有语音都被原厂接管（我们的 TTS 守卫又把原厂回答丢掉）→ 听起来"语音没反应"。
+修复：新增 /data/adb/service.d/25_nlu_takeover.sh —— 等 :core 起来后 --nlu-install + --nlu-on，
+      之后每 20 s 检查一次，接管丢了就重装（:core 重启会自动补）。
+实测：脚本日志
+  [08:50:55] core pid=1091
+  [08:50:56] installing on pid=1091 (state=installed=0 takeover=0)
+  [08:50:56] after: installed=1 takeover=1
+
+## 9) 已知残留
+
+- ASR 对短句有噪声：「播放晴天」有一次被识别成非音乐意图（intent=none -> AI）。
+  Hook 仍正确记录 take（归 AI），Worker 按 AI 处理；属识别问题，不是 ownership 问题。
+- `tgt: continuity req ... baseline=-1` 每 2 s 刷一条（T9-27 就记录过的既有缺陷，未修）。
+- 一批 legacy host runner 仍编译不过（缺 ui_events.c / models_required）。
