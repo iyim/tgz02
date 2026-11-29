@@ -805,6 +805,102 @@ final class KgClient {
         }
     }
 
+    /* ------------------------------------------------------- daily check-in */
+
+    static final class Vip {
+        boolean ok;              /* 上游认了这一次上报 */
+        boolean already;         /* 今天已经领过（130012/130022/130018/30002） */
+        boolean riskControl;     /* 20028 = 腾讯滑块验证，端上过不去 */
+        int errorCode;
+        String note = "";
+    }
+
+    /**
+     * T9-29: 每日签到上报。官方概念版在本地计时 3 分钟才发这个请求，但服务端只认
+     * {"mixsongid"} 与"今天是否已发"——所以时长不需要真的等（见 python 侧第八章结论）。
+     */
+    Vip reportListen(long mixSongId) {
+        Vip out = new Vip();
+        try {
+            JSONObject body = new JSONObject();
+            body.put("mixsongid", mixSongId);
+            JSONObject res = request("https://youth.kugou.com", "/v2/report/listen_song",
+                    "POST", null, body.toString(), null, SIGN_ANDROID, false);
+            out.errorCode = res.optInt("error_code", res.optInt("err_code", 0));
+            int status = res.optInt("status", 0);
+            int code = out.errorCode != 0 ? out.errorCode : status;
+            if (code == 130012 || code == 130022 || code == 130018 || code == 30002) {
+                out.already = true;
+                out.ok = true;
+                out.note = "今天已经领过了";
+            } else if (code == 20028) {
+                out.riskControl = true;
+                out.note = "被风控（需要滑块验证）";
+            } else if (status == 1 || code == 0) {
+                out.ok = true;
+                out.note = "上报成功";
+            } else {
+                out.note = "上游返回 " + code;
+            }
+        } catch (Throwable t) {
+            Music.logw("kg.reportListen", t);
+            out.note = "网络失败";
+        }
+        return out;
+    }
+
+    /** 本月领取记录里有没有今天这一条 */
+    boolean claimedToday() {
+        try {
+            TreeMap<String, Object> q = new TreeMap<String, Object>();
+            q.put("latest_limit", Integer.valueOf(100));
+            JSONObject body = get("https://youth.kugou.com",
+                    "/youth/v1/activity/get_month_vip_record", q, null);
+            JSONObject data = body.optJSONObject("data");
+            JSONArray list = data == null ? null : data.optJSONArray("list");
+            if (list == null) return false;
+            String today = todayString();
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject it = list.optJSONObject(i);
+                if (it != null && today.equals(it.optString("day", ""))) return true;
+            }
+        } catch (Throwable t) {
+            Music.logw("kg.claimedToday", t);
+        }
+        return false;
+    }
+
+    /** 上报用的 mixsongid：先用上次播的那首，没有再退到「我喜欢」第一首 */
+    long pickMixSongId(Context c) {
+        long saved = Music.prefs(c).getLong("last_mixsongid", 0);
+        if (saved > 0) return saved;
+        try {
+            List<Music.Playlist> pls = playlists();
+            Music.Playlist fav = null;
+            for (int i = 0; i < pls.size(); i++) {
+                if ("我喜欢".equals(pls.get(i).name)) { fav = pls.get(i); break; }
+            }
+            if (fav == null) {
+                for (int i = 0; i < pls.size(); i++) {
+                    if (pls.get(i).count > 0) { fav = pls.get(i); break; }
+                }
+            }
+            if (fav == null) return 0;
+            List<Music.Track> tracks = tracks(fav.gcid, 30);
+            for (int i = 0; i < tracks.size(); i++) {
+                if (tracks.get(i).mixSongId > 0) return tracks.get(i).mixSongId;
+            }
+        } catch (Throwable t) {
+            Music.logw("kg.pickMixSongId", t);
+        }
+        return 0;
+    }
+
+    static String todayString() {
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd");
+        return f.format(new java.util.Date());
+    }
+
     /* ---------------------------------------------------------------- helpers */
 
     private static long parseLong(String s, long dflt) {

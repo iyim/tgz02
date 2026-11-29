@@ -183,6 +183,22 @@ public class BackendService extends Service {
         }, "alarmreq");
         alarmReqThread.setDaemon(true);
         alarmReqThread.start();
+        /* T9-29：每日听歌签到。常驻服务里每 15 分钟看一眼（过了目标时间且今天没做过才跑），
+         * 起来后先看一次，这样凌晨开机也不会漏掉。 */
+        Thread vipThread = new Thread(new Runnable() {
+            public void run() {
+                while (true) {
+                    try {
+                        VipCheckin.maybeRun(BackendService.this);
+                    } catch (Throwable t) {
+                        Log.w("T929VIP", "check-in thread: " + t);
+                    }
+                    try { Thread.sleep(15 * 60 * 1000L); } catch (InterruptedException e) { return; }
+                }
+            }
+        }, "vip-checkin");
+        vipThread.setDaemon(true);
+        vipThread.start();
         Log.i(TAG, "onCreate pid=" + Process.myPid() + " proc=" + procName());
     }
 

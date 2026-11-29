@@ -945,12 +945,58 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             clp.topMargin = Ui4.dp(this, 8);
             listBox.addView(card, clp);
-            listBox.addView(Ui4.text(this, "账号登录在音乐服务端（192.168.1.5:8848），"
-                    + "换账号 = 重新扫码；退出后需要扫码才能播会员歌单。", Ui4.T_CAP,
+            listBox.addView(vipRow());
+            listBox.addView(Ui4.text(this, "账号登录在设备上（直连酷狗）"
+                    + "，换账号 = 重新扫码；退出后需要扫码才能播会员歌单。", Ui4.T_CAP,
                     Ui4.text3(this)));
             return;
         }
         startQr();
+    }
+
+    /** T9-29：每日签到状态 + 立即签到（后台跑，回来刷新这一行） */
+    private View vipRow()
+    {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(Ui4.dp(this, 16), Ui4.dp(this, 12), Ui4.dp(this, 16), Ui4.dp(this, 12));
+        box.setBackground(Ui4.round(this, Ui4.surface2(this), 14f));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui4.dp(this, 8);
+        lp.bottomMargin = Ui4.dp(this, 6);
+        box.setLayoutParams(lp);
+
+        final TextView st = Ui4.text(this, VipCheckin.statusText(this), Ui4.T_CAP, Ui4.text2(this));
+        st.setPadding(0, 0, Ui4.dp(this, 10), 0);
+        box.addView(st, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView go = Ui4.text(this, "立即签到", Ui4.T_BODY_SM, Ui4.primary(this));
+        go.setClickable(true);
+        go.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v)
+            {
+                go.setText("签到中…");
+                go.setTextColor(Ui4.text3(MusicActivity.this));
+                new Thread(new Runnable() {
+                    public void run() {
+                        final String result = VipCheckin.runNow(MusicActivity.this);
+                        h.post(new Runnable() {
+                            public void run() {
+                                st.setText(VipCheckin.statusText(MusicActivity.this));
+                                go.setText("立即签到");
+                                go.setTextColor(Ui4.primary(MusicActivity.this));
+                                toast("签到：" + result);
+                            }
+                        });
+                    }
+                }, "t929-vip").start();
+            }
+        });
+        box.addView(go);
+        return box;
     }
 
     private void confirmLogout()

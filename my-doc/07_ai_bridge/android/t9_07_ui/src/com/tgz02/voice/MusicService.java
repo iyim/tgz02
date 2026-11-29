@@ -1108,7 +1108,9 @@ public final class MusicService extends Service
             Music.Track cur = currentTrack();
             if (cur != null && cur.title().length() > 0) {
                 getSharedPreferences("music", MODE_PRIVATE).edit()
-                        .putString("last_title", cur.title()).apply();
+                        .putString("last_title", cur.title())
+                        .putLong("last_mixsongid", cur.mixSongId)   /* T9-29 签到上报用 */
+                        .apply();
             }
         } catch (Throwable t) {
             Log.w(TAG, "saveQueue: " + t);
