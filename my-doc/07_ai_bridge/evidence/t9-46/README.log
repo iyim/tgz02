@@ -58,3 +58,15 @@ if [ "${FORCE_TIMEOUT:-0}" = "1" ]; then settings put system screen_off_timeout 
 `stay_on_while_plugged_in` 属于 **global** 设置，写它需要 `WRITE_SECURE_SETTINGS`（系统签名/priv-app），
 我们的 uid 10071 拿不到；而 `screen_off_timeout` 属于 system 设置，`WRITE_SETTINGS` 就够。
 所以分工是：**时长归 App，插电策略归 root 开机脚本**。
+
+## 6. 布局返工（用户指出"所有设置项挤在右下角"）
+
+原来的排布：左列 大脑+外观、右列 语音+设备 —— 设备卡 5 行全塞在 1024×600 的右下角，
+底部"开机自启/后台服务"被裁掉，必须滚动才看得到。
+
+改法：
+1. 设备卡从右列移出来，单独占一行整宽；
+2. 设备卡内部改成两列：应用管理｜应用商店 / 自动关屏｜开机自启 / 后台服务（整行）；
+3. 结果：整页 1024×600 一屏放得下，不需要滚动，也没有被裁的行。
+
+截图对比：`02_before_cramped.png`（挤在右下、被裁） vs `03_after_balanced.png`（整宽+两列，一屏放完）。

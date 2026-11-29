@@ -161,8 +161,16 @@ public class SettingsHomeActivity extends V3Shell {
         tc.addView(tr);
         colL.addView(tc);
 
-        /* ---- device ---- */
-        addLabel(colR, Ui4.I_POWER, "设备");
+        /* ---- device：整宽放在两列下面。
+         * 原来这段塞在右列最底下：5 行挤在 1024×600 的右下角，"开机自启/后台服务"直接被裁掉。
+         * 现在让它单独占一行整宽：左列(大脑/外观) + 右列(语音) 在上，设备在下。 */
+        LinearLayout devWrap = new LinearLayout(this);
+        devWrap.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams dwp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dwp.topMargin = Ui4.dp(this, 10);
+        body.addView(devWrap, dwp);
+        addLabel(devWrap, Ui4.I_POWER, "设备");
         LinearLayout dc = Ui4.card(this);
         /* T9-18: the app drawer that replaces EasyTouch's overlay */
         LinearLayout ar = groupRow(Ui4.I_SKILLS, "应用管理",
@@ -172,7 +180,14 @@ public class SettingsHomeActivity extends V3Shell {
                 startActivity(new Intent(SettingsHomeActivity.this, AppListActivity.class));
             }
         });
-        dc.addView(ar);
+        /* 两列摆放，5 行压成 3 行：600px 高的屏幕上不再需要滚动 */
+        LinearLayout dr1 = new LinearLayout(this);
+        dr1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams d1lp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        d1lp.rightMargin = Ui4.dp(this, 8);
+        dr1.addView(ar, d1lp);
+        dc.addView(dr1);
         /* T9-19g：原厂应用商店入口。
          * MarketMainActivity 必须带 data URI 启动：onDataLoaded() 里会取
          * getIntent().getData().getQueryParameter("tabName")，data 为 null 直接 NPE。 */
@@ -181,25 +196,33 @@ public class SettingsHomeActivity extends V3Shell {
         mk.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { openFactoryMarket(); }
         });
-        dc.addView(mk);
+        dr1.addView(mk, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         /* T9-46：自动关屏时长（写 system 设置 SCREEN_OFF_TIMEOUT，和框架超时同一份数据） */
         LinearLayout sl = groupRow(0, "自动关屏", "无操作多久后自动黑屏 · 当前 " + sleepLabel());
         sl.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { cycleSleep(); }
         });
-        dc.addView(sl);
+        LinearLayout dr2 = new LinearLayout(this);
+        dr2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams d2lp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        d2lp.rightMargin = Ui4.dp(this, 8);
+        dr2.addView(sl, d2lp);
+        dc.addView(dr2);
         LinearLayout br = groupRow(0, "开机自启", "开机就能用（由系统 init 脚本控制）");
         br.addView(Ui4.toggle(this, bootOn, new Runnable() {
             public void run() { writeFlag(VOICE_PATH, "boot", bootOn[0]);
                 toast("偏好已保存"); }
         }));
-        dc.addView(br);
+        dr2.addView(br, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout sr = groupRow(0, "后台服务",
                 s.present ? ("运行中 · pid " + s.pid) : "未连接");
         sr.addView(Ui4.text(this, s.present ? "正常" : "离线", Ui4.T_BODY_SM,
                 s.present ? Ui4.ok(this) : Ui4.err(this)));
         dc.addView(sr);
-        colR.addView(dc);
+        devWrap.addView(dc);
 
         LinearLayout note = Ui4.banner(this,
                 "这里只放配置；记忆在「记忆中心」，技能开关在各技能详情页",
