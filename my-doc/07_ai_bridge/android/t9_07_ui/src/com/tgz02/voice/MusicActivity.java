@@ -716,57 +716,125 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
             u.setPadding(Ui4.dp(this, 10), Ui4.dp(this, 4), 0, Ui4.dp(this, 6));
             listBox.addView(u);
         }
+        addPlaylistSearchEntry();
         if (pls.isEmpty()) {
-            listBox.addView(Ui4.text(this, "没有读到歌单（后端登录态可能过期）", Ui4.T_BODY,
+            listBox.addView(Ui4.text(this, "没有读到歌单（登录态可能过期）", Ui4.T_BODY,
                     Ui4.err(this)));
             return;
         }
-        for (int i = 0; i < pls.size(); i++) {
-            final Music.Playlist p = pls.get(i);
-            LinearLayout r = new LinearLayout(this);
-            r.setOrientation(LinearLayout.HORIZONTAL);
-            r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setPadding(Ui4.dp(this, 10), Ui4.dp(this, 10), Ui4.dp(this, 10), Ui4.dp(this, 10));
-            r.setBackground(Ui4.round(this, Ui4.surface(this), 14f));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = Ui4.dp(this, 6);
-            r.setLayoutParams(rlp);
-            r.setClickable(true);
-            r.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { openTracks(p); }
-            });
-            ImageView iv = new ImageView(this);
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setBackground(Ui4.grad(this, Ui4.gradMusic(this), 10f));
-            iv.setClipToOutline(true);
-            iv.setOutlineProvider(new ViewOutlineProvider() {
-                @Override public void getOutline(View v, Outline o)
-                {
-                    o.setRoundRect(0, 0, v.getWidth(), v.getHeight(),
-                            Ui4.dp(MusicActivity.this, 10));
-                }
-            });
-            final ImageView target = iv;
-            CoverCache.load(this, p.cover, 96, new CoverCache.Callback() {
-                public void onCover(String u, Bitmap b) { if (b != null) target.setImageBitmap(b); }
-            });
-            r.addView(iv, new LinearLayout.LayoutParams(Ui4.dp(this, 44), Ui4.dp(this, 44)));
-            LinearLayout mid = new LinearLayout(this);
-            mid.setOrientation(LinearLayout.VERTICAL);
-            TextView name = Ui4.textBold(this, p.name, Ui4.T_BODY_SM, Ui4.text(this));
-            name.setSingleLine(true);
-            name.setEllipsize(TextUtils.TruncateAt.END);
-            mid.addView(name);
-            mid.addView(Ui4.text(this, p.count + " 首", Ui4.T_CAP, Ui4.text3(this)));
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            mlp.leftMargin = Ui4.dp(this, 10);
-            r.addView(mid, mlp);
-            TextView go = Ui4.text(this, "播放全部 ›", Ui4.T_CAP, Ui4.primary(this));
-            r.addView(go);
-            listBox.addView(r);
+        for (int i = 0; i < pls.size(); i++) listBox.addView(playlistRow(pls.get(i)));
+    }
+
+    /**
+     * T9-28：设备没有可用输入法，所以"按歌名搜歌单"的关键词取正在播放的那一首——
+     * 点一下就是"收录《晴天》的歌单"，相当于 python 侧 /api/search/playlists。
+     */
+    private void addPlaylistSearchEntry()
+    {
+        Music.Track now = MusicService.currentTrack();
+        String kw = (now != null) ? now.title() : Music.lastTitle(this);
+        if (kw == null || kw.length() == 0) return;
+        final String key = kw;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui4.dp(this, 12), Ui4.dp(this, 9), Ui4.dp(this, 12), Ui4.dp(this, 9));
+        box.setBackground(Ui4.round(this, Ui4.primaryW(this), 14f));
+        box.setClickable(true);
+        box.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openPlaylistSearch(key); }
+        });
+        box.addView(Ui4.textBold(this, "搜「" + key + "」收录的歌单 ›", Ui4.T_BODY_SM,
+                Ui4.primary(this)));
+        box.addView(Ui4.text(this, "按歌名找歌单，找别人整理好的整份列表", Ui4.T_CAP,
+                Ui4.text3(this)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui4.dp(this, 4);
+        lp.bottomMargin = Ui4.dp(this, 6);
+        listBox.addView(box, lp);
+    }
+
+    private void openPlaylistSearch(final String kw)
+    {
+        rightHeader.setText("同名歌单");
+        showList();
+        listBox.removeAllViews();
+        listBox.addView(Ui4.text(this, "正在搜「" + kw + "」…", Ui4.T_BODY, Ui4.text3(this)));
+        new Thread(new Runnable() {
+            public void run() {
+                final List<Music.Playlist> found =
+                        Music.Api.searchPlaylists(MusicActivity.this, kw);
+                h.post(new Runnable() {
+                    public void run() { renderSearchedPlaylists(kw, found); }
+                });
+            }
+        }, "t925-plsearch").start();
+    }
+
+    private void renderSearchedPlaylists(String kw, List<Music.Playlist> found)
+    {
+        listBox.removeAllViews();
+        TextView head = Ui4.text(this, "「" + kw + "」· " + found.size() + " 个歌单", Ui4.T_CAP,
+                Ui4.text3(this));
+        head.setPadding(Ui4.dp(this, 10), 0, 0, Ui4.dp(this, 6));
+        listBox.addView(head);
+        if (found.isEmpty()) {
+            listBox.addView(Ui4.text(this, "没搜到收录这首歌的歌单", Ui4.T_BODY, Ui4.err(this)));
+            return;
         }
+        for (int i = 0; i < found.size(); i++) listBox.addView(playlistRow(found.get(i)));
+    }
+
+    /** one playlist row: cover + name + "N 首 · 作者" + 播放全部 */
+    private View playlistRow(final Music.Playlist p)
+    {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Ui4.dp(this, 10), Ui4.dp(this, 10), Ui4.dp(this, 10), Ui4.dp(this, 10));
+        r.setBackground(Ui4.round(this, Ui4.surface(this), 14f));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = Ui4.dp(this, 6);
+        r.setLayoutParams(rlp);
+        r.setClickable(true);
+        r.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openTracks(p); }
+        });
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setBackground(Ui4.grad(this, Ui4.gradMusic(this), 10f));
+        iv.setClipToOutline(true);
+        iv.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o)
+            {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), Ui4.dp(MusicActivity.this, 10));
+            }
+        });
+        final ImageView target = iv;
+        CoverCache.load(this, p.cover, 96, new CoverCache.Callback() {
+            public void onCover(String u, Bitmap b) { if (b != null) target.setImageBitmap(b); }
+        });
+        r.addView(iv, new LinearLayout.LayoutParams(Ui4.dp(this, 44), Ui4.dp(this, 44)));
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        TextView name = Ui4.textBold(this, p.name, Ui4.T_BODY_SM, Ui4.text(this));
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        mid.addView(name);
+        String sub = p.count + " 首";
+        if (!TextUtils.isEmpty(p.author)) sub += " · " + p.author;
+        if (!TextUtils.isEmpty(p.contain)) sub += " · 含「" + p.contain + "」";
+        TextView subTv = Ui4.text(this, sub, Ui4.T_CAP, Ui4.text3(this));
+        subTv.setSingleLine(true);
+        subTv.setEllipsize(TextUtils.TruncateAt.END);
+        mid.addView(subTv);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mlp.leftMargin = Ui4.dp(this, 10);
+        r.addView(mid, mlp);
+        r.addView(Ui4.text(this, "播放全部 ›", Ui4.T_CAP, Ui4.primary(this)));
+        return r;
     }
 
     private void openTracks(final Music.Playlist p)

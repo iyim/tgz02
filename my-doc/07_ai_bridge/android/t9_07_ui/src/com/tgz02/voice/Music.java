@@ -152,6 +152,11 @@ public final class Music {
         prefs(c).edit().putString(K_QUALITY, q).apply();
     }
 
+    /** T9-28: 上次播放的歌名 —— "按歌名搜歌单"的默认关键词（播放服务没跑时也有值） */
+    static String lastTitle(Context c) {
+        return prefs(c).getString("last_title", "");
+    }
+
     /** last level the player bar set (T9-36: the stream itself is owned by the factory) */
     static int volume(Context c) {
         return Math.min(MusicService.MAX_VOLUME, prefs(c).getInt(K_VOLUME, 40));
@@ -214,6 +219,9 @@ public final class Music {
         public String gcid = "";
         public String cover = "";
         public int count;
+        /** 搜歌单时才有：歌单作者，以及"命中的歌名"（contain 非空说明真收录了这首歌） */
+        public String author = "";
+        public String contain = "";
     }
 
     /* --------------------------------------------------------------------- lrc */
@@ -390,6 +398,35 @@ public final class Music {
                     if (!TextUtils.isEmpty(p.gcid)) out.add(p);
                 }
             } catch (Throwable ignored) { }
+            return out;
+        }
+
+        /**
+         * 按歌名搜歌单（T9-28，对应 python 侧 /api/search/playlists）：/v1/search/special。
+         * 条目里的 contain 是命中的歌名——等于搜的词，说明这个歌单真的收录了这首歌。
+         */
+        public static List<Playlist> searchPlaylists(Context c, String kw) {
+            if (local(c)) return KgClient.get(c).searchPlaylists(kw, 1);
+            ArrayList<Playlist> out = new ArrayList<Playlist>();
+            try {
+                JSONObject o = get(c, "/api/search/playlists?kw=" + enc(kw));
+                JSONArray arr = o == null ? null : o.optJSONArray("playlists");
+                if (arr == null) return out;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject it = arr.optJSONObject(i);
+                    if (it == null) continue;
+                    Playlist p = new Playlist();
+                    p.name = it.optString("name", "");
+                    p.gcid = it.optString("gcid", "");
+                    p.cover = it.optString("cover", "");
+                    p.count = it.optInt("count", 0);
+                    p.author = it.optString("author", "");
+                    p.contain = it.optString("contain", "");
+                    if (!TextUtils.isEmpty(p.gcid) && !TextUtils.isEmpty(p.name)) out.add(p);
+                }
+            } catch (Throwable t) {
+                logw("searchPlaylists", t);
+            }
             return out;
         }
 

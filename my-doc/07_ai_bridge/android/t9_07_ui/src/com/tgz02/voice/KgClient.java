@@ -428,8 +428,47 @@ final class KgClient {
         return out;
     }
 
-    List<Music.Track> tracks(String gcid, int limit) {
-        ArrayList<Music.Track> out = new ArrayList<Music.Track>();
+    /**
+     * 按歌名/关键词搜歌单：/v1/search/special（complexsearch 路由）。
+     * 条目里的 contain 是"命中的歌名"，等于搜的词就说明歌单里真的收录了这首歌。
+     */
+    List<Music.Playlist> searchPlaylists(String kw, int page) {
+        ArrayList<Music.Playlist> out = new ArrayList<Music.Playlist>();
+        if (kw == null || kw.trim().length() == 0) return out;
+        try {
+            TreeMap<String, Object> q = new TreeMap<String, Object>();
+            q.put("keyword", kw.trim());
+            q.put("page", Integer.valueOf(page));
+            q.put("pagesize", Integer.valueOf(36));
+            q.put("platform", "AndroidFilter");
+            q.put("nocollect", Integer.valueOf(0));
+            q.put("iscorrection", Integer.valueOf(1));
+            q.put("albumhide", Integer.valueOf(0));
+            JSONObject body = get(BASE, "/v1/search/special", q, "complexsearch.kugou.com");
+            JSONObject data = body.optJSONObject("data");
+            JSONArray items = data == null ? null : data.optJSONArray("info");
+            if (items == null && data != null) items = data.optJSONArray("lists");
+            if (items == null) return out;
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.optJSONObject(i);
+                if (it == null) continue;
+                Music.Playlist p = new Music.Playlist();
+                p.gcid = it.optString("gid", "");
+                p.name = it.optString("specialname", "");
+                if (p.gcid.length() == 0 || p.name.length() == 0) continue;
+                p.cover = it.optString("img", "").replace("{size}", "240");
+                p.count = it.optInt("song_count", 0);
+                p.author = it.optString("nickname", "");
+                p.contain = it.optString("contain", "");
+                out.add(p);
+            }
+        } catch (Throwable t) {
+            Music.logw("kg.searchPlaylists", t);
+        }
+        return out;
+    }
+
+    List<Music.Track> tracks(String gcid, int limit) {        ArrayList<Music.Track> out = new ArrayList<Music.Track>();
         try {
             int pageSize = 300;
             int begin = 0;

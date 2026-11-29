@@ -1104,6 +1104,12 @@ public final class MusicService extends Service
             o.put("title", currentTrack() == null ? "" : currentTrack().title());
             FileOutputStream fos = new FileOutputStream(new File(getFilesDir(), "play.music.json"));
             try { fos.write(o.toString().getBytes("UTF-8")); } finally { fos.close(); }
+            /* T9-28：歌单搜索的默认关键词 —— 服务没在跑（或没在播）时也要有东西可搜 */
+            Music.Track cur = currentTrack();
+            if (cur != null && cur.title().length() > 0) {
+                getSharedPreferences("music", MODE_PRIVATE).edit()
+                        .putString("last_title", cur.title()).apply();
+            }
         } catch (Throwable t) {
             Log.w(TAG, "saveQueue: " + t);
         }
