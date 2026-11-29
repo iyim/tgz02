@@ -84,7 +84,7 @@ public final class MusicService extends Service
     static final int MAX_VOLUME = 100;
 
     /** T9-41：解析失败时最多换几个候选（换的时候界面完全不动，避免"闪一下就换歌"） */
-    static final int RESOLVE_TRIES = 3;
+    static final int RESOLVE_TRIES = 4;
 
     /* ------------------------------------------------------------------ state */
 
@@ -311,6 +311,8 @@ public final class MusicService extends Service
             resumeGate.disarm();
             startPaused = false;
             stopSelf();
+        } else if ("probe".equals(cmd)) {
+            probe(arg);                    /* T9-41: 诊断用：逐个解析前 N 个搜索结果的直链 */
         } else if ("vol".equals(cmd)) {
             /* a finger on the player's volume bar -- the only place this app writes the
              * stream, and it is an explicit gesture, not a policy (T9-36) */
@@ -356,6 +358,12 @@ public final class MusicService extends Service
                         }
                         Music.Track best = pickBest(hits, q);
                         int at = hits.indexOf(best);
+                        /* T9-41：把"搜到什么、选了哪个"打出来 —— 否则无法解释
+                         * "为什么放了这首"（搜索结果、打分、索引全靠猜）。 */
+                        Log.i(TAG, "search q=" + q + " hits=" + hits.size()
+                                + " pick=" + (at < 0 ? 0 : at) + " -> "
+                                + (best == null ? "?" : best.title() + "/" + best.singer)
+                                + " top=" + topHits(hits, 5));
                         playList(hits, at < 0 ? 0 : at);
                     }
                 });
@@ -367,29 +375,68 @@ public final class MusicService extends Service
      * Score every hit instead of taking the first: "周杰伦 晴天" must not land on a cover by
      * 某音乐站 just because the upstream ordering put it first.
      */
+    /**
+     * T9-41: rank the hits by "what the user actually said", not by "who uploaded first".
+     *
+     * Real case: 「黑大婶的苹果香」. The search returned
+     *   0: 苹果香 (黑大婶版) / 黑大婶回乡带娃   <- what the user asked for
+     *   8: 苹果香 / 杨雯梓                      <- another singer's cover
+     * The old score gave 6 to "title appears in the query" for BOTH, and the artist only counted
+     * on an exact full-name match, so 杨雯梓 won. Now: whole artist match > artist prefix match
+     * > title match, and unrequested DJ/伴奏/翻唱 versions are demoted.
+     */
     private static Music.Track pickBest(List<Music.Track> hits, String q)
     {
         String want = q.replace(" ", "");
         Music.Track best = null;
-        int bestScore = -1;
+        int bestScore = Integer.MIN_VALUE;
         for (int i = 0; i < hits.size(); i++) {
             Music.Track t = hits.get(i);
-            int s = 0;
-            String n = t.name == null ? "" : t.name.replace(" ", "");
-            if (n.length() > 0 && n.equals(want)) s += 10;
-            else if (n.length() > 0 && want.contains(n)) s += 6;
-            if (t.singer != null && t.singer.length() > 0) {
-                String[] parts = t.singer.split("[/、&,，]");
-                for (int k = 0; k < parts.length; k++) {
-                    String p = parts[k].replace(" ", "");
-                    if (p.length() > 0 && want.contains(p)) { s += 8; break; }
-                }
-            }
+            int s = pickScore(t, want);
             if (s > bestScore) { bestScore = s; best = t; }
         }
         return best == null ? hits.get(0) : best;
     }
 
+    /** T9-41: 打分规则（用户说法优先于上传顺序） */
+    private static int pickScore(Music.Track t, String want)
+    {
+        int s = 0;
+        String n = t.name == null ? "" : t.name.replace(" ", "");
+        String nBase = stripParen(n);
+        if (n.length() > 0 && n.equals(want)) s += 12;
+        else if (nBase.length() > 0 && nBase.equals(want)) s += 9;
+        else if (nBase.length() > 0 && want.contains(nBase)) s += 6;
+        else if (nBase.length() > 0 && nBase.contains(want)) s += 4;
+
+        if (t.singer != null && t.singer.length() > 0) {
+            String[] parts = t.singer.split("[/、&,，]");
+            for (int k = 0; k < parts.length; k++) {
+                String p = parts[k].replace(" ", "");
+                if (p.length() == 0) continue;
+                if (want.contains(p)) { s += 12; break; }            /* 歌手名整段被念到 */
+                if (p.length() >= 3 && want.contains(p.substring(0, 3))) { s += 8; break; }
+            }
+        }
+        String wl = want.toLowerCase();
+        if (n.contains("DJ") && !wl.contains("dj")) s -= 3;
+        if ((n.contains("伴奏") || n.contains("翻唱")) && !want.contains("伴奏") && !want.contains("翻唱")) s -= 3;
+        return s;
+    }
+
+    /** "苹果香 (黑大婶版)" -> "苹果香"：括号里的版本信息不参与"歌名"比较 */
+    private static String stripParen(String s)
+    {
+        StringBuilder sb = new StringBuilder();
+        int depth = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '(' || c == '（') { depth++; continue; }
+            if (c == ')' || c == '）') { if (depth > 0) depth--; continue; }
+            if (depth == 0) sb.append(c);
+        }
+        return sb.toString().trim();
+    }
     /** "播放我喜欢的歌单": match a cloud playlist by name, then queue it whole */
     void playPlaylist(final String name)
     {
@@ -510,7 +557,10 @@ public final class MusicService extends Service
                                     + " reason=" + (got == null ? "null" : got.reason)
                                     + " try=" + (attempt + 1) + "/" + RESOLVE_TRIES);
                             if (attempt + 1 < RESOLVE_TRIES) {
-                                playAt(nextCandidateIndex(at), attempt + 1);
+                                /* 同一首先重试一次（网络抖动 / 服务端偶尔不给 url），
+                                 * 再换候选 —— 否则一次抖动就会"跳过前面的歌"。 */
+                                if (attempt % 2 == 0) playAt(at, attempt + 1);
+                                else playAt(nextCandidateIndex(at), attempt + 1);
                                 return;
                             }
                             resolving = false;
@@ -540,6 +590,45 @@ public final class MusicService extends Service
                 });
             }
         });
+    }
+
+    /** T9-41：前 N 个搜索结果，一行日志（title/singer），便于解释"为什么放了这首" */
+    /** T9-41 diagnostic: resolve the first N hits and log each result (and a 128k retry). */
+    void probe(final String q)
+    {
+        if (q == null || q.trim().length() == 0) return;
+        io.execute(new Runnable() {
+            public void run() {
+                final List<Music.Track> hits = Music.Api.search(MusicService.this, q, 1);
+                int n = Math.min(hits.size(), 8);
+                Log.i(TAG, "probe q=" + q + " hits=" + hits.size() + " testing=" + n);
+                for (int i = 0; i < n; i++) {
+                    Music.Track t = hits.get(i);
+                    Music.Api.Play p1 = Music.Api.resolvePlay(MusicService.this, t,
+                            Music.quality(MusicService.this));
+                    String r1 = p1.url.length() > 0 ? ("ok/" + p1.quality) : ("FAIL:" + p1.reason);
+                    String r2 = "-";
+                    if (p1.url.length() == 0) {
+                        Music.Api.Play p2 = Music.Api.resolvePlay(MusicService.this, t, "128");
+                        r2 = p2.url.length() > 0 ? ("ok/" + p2.quality) : ("FAIL:" + p2.reason);
+                    }
+                    Log.i(TAG, "probe[" + i + "] " + t.title() + "/" + t.singer
+                            + " hash=" + t.hash + " mix=" + t.mixSongId + " -> " + r1
+                            + " retry128=" + r2);
+                }
+                Log.i(TAG, "probe done q=" + q);
+            }
+        });
+    }
+    private static String topHits(List<Music.Track> hits, int n)
+    {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < hits.size() && i < n; i++) {
+            Music.Track t = hits.get(i);
+            sb.append(i == 0 ? "" : " | ").append(i).append(":").append(t.title());
+            if (t.singer != null && t.singer.length() > 0) sb.append("/").append(t.singer);
+        }
+        return sb.toString();
     }
 
     /** next candidate for a failed resolve: 队列顺序就是搜索相关度，随机播放不参与这里 */
