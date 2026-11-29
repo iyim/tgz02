@@ -1,0 +1,84 @@
+# T9-36 evidence -- 音量整体交回原厂：不压低、不暂停、不自己写音量（改动后，真机实测）
+
+设备 192.168.1.9:5555，11-29 10:08-10:12。
+新 worker `4b94f81f06c34580ec6257e0fcab2316`（/system/tgz02/bin/ai_worker），
+新 APK `voice_ui.apk` versionCode=15 / 1.13.0，sha256 `559291471f02b5b8a0045cc1f85bb9781c79d29ddc0492a67b6f05983adcaecd`。
+开机后 takeover `installed=1 takeover=1`（10:07:28），`skill_ownership_enabled=1`，`echo_filter=1`。
+
+## 1. 放音乐（50）后说「天猫精灵，音量调到30」
+
+```
+10:08:38.627 T925MUSIC: service created vol=50 (volume owned by the factory, T9-36)
+10:08:39.531 T925MUSIC: playing: 晴天 dur=243989ms
+10:08:56.773 requestAudioFocus  from com.alibaba.ailabs.genie.smartapp req=2   (原厂开始聆听)
+10:08:56.775 T925MUSIC: focus change=-2 ignored (T9-36: playback and volume are the user's)
+10:09:00.990 setStreamVolume(stream:STREAM_MUSIC index:30) from com.alibaba.ailabs.genie.smartapp
+10:09:05.005 abandonAudioFocus from com.alibaba.ailabs.genie.smartapp            (原厂说完还回来)
+10:09:05.006 T925MUSIC: focus change=1 ignored (T9-36: playback and volume are the user's)
+=> STREAM_MUSIC = 30，音乐没有暂停（`player piid:23 state:started`，日志里没有任何 pause）
+```
+
+## 2. 「天猫精灵，声音小一点」→ 30 → 20
+
+```
+10:09:33.555 setStreamVolume(index:20) from com.alibaba.ailabs.genie.smartapp
+10:09:29.607 / 10:09:37.587  focus change=-2 / =1 ignored
+=> 20，音乐继续放，我们一次都没写过音量
+```
+
+## 3. 「天猫精灵，音量调到80」→ 80
+
+```
+10:09:57.363 setStreamVolume(index:80) from com.alibaba.ailabs.genie.smartapp
+=> 80
+```
+
+## 4. 只唤醒（不说指令）不压低、不改音量
+
+```
+10:11:14.782 T925MUSIC: focus change=-2 ignored
+=> STREAM_MUSIC 仍是 50，日志无 duck / 无 restore 行
+```
+
+## 5. 「天猫精灵，音量调到35」18 秒后仍是 35（不再被谁改回去）
+
+```
+10:12:07 STREAM_MUSIC = 35          <- 18 s 之后复测
+10:12:07.827 T925MUSIC: focus change=1 ignored
+```
+
+## 6. 谁在写这个流（本次开机全量）
+
+```
+setStreamVolume(index:50) from com.android.commands.media          <- 测试用的 media volume
+setStreamVolume(index:30) from com.alibaba.ailabs.genie.smartapp   <- 原厂执行"调到30"
+setStreamVolume(index:20) from com.alibaba.ailabs.genie.smartapp   <- 原厂执行"小一点"
+setStreamVolume(index:80) from com.alibaba.ailabs.genie.smartapp   <- 原厂执行"调到80"
+setStreamVolume(index:20) from com.alibaba.ailabs.genie.smartapp   <- 原厂（回声误识别，见下）
+setStreamVolume(index:10) from com.alibaba.ailabs.genie.smartapp   <- 原厂（回声误识别，见下）
+setStreamVolume(index:50) from com.android.commands.media
+
+count(setStreamVolume ... from com.tgz02.voice) = 0
+```
+
+## 7. 已知但不是本次改动引入的问题：本机没有 AEC
+
+`factory_talk.log` 里两次"没人说过的音量指令"：
+
+```
+session 1969308: 天猫精灵音量调到二十          <- 当时只放了唤醒词"天猫精灵"
+session 1969327: 天猫精灵音量调到百分之十      <- 同上
+```
+
+原厂 ASR 把自己的 TTS 尾音/大音量音乐当成用户说话，凑出了完整句子。
+改动前也存在（同一个麦克风、同一个 ASR），它属于"没有回声消除"的硬件限制，
+与"我们是否压低/暂停"无关 —— 本次只是不再由我们去改音量。
+
+## 8. 结论
+
+| 之前的现象 | 现在 |
+|---|---|
+| 调音量时音乐自动暂停 | 不暂停：`focus change=-2` 只记录 |
+| 聆听时音量被压到 25%（30→7） | 不压低：本机 0 次写入 |
+| 说完话音量跳回旧值 | 不还原：35 保持 18 s 以上 |
+| 需要 worker 写提示文件才能对齐 | 提示文件已删除，worker 不再写 |

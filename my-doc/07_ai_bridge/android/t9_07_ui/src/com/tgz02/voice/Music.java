@@ -137,7 +137,7 @@ public final class Music {
         prefs(c).edit().putString(K_QUALITY, q).apply();
     }
 
-    /** the volume the player restores after the factory ducks it (see MusicService) */
+    /** last level the player bar set (T9-36: the stream itself is owned by the factory) */
     static int volume(Context c) {
         return Math.min(MusicService.MAX_VOLUME, prefs(c).getInt(K_VOLUME, 40));
     }

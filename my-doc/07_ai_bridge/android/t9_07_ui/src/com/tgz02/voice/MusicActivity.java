@@ -366,7 +366,8 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
         vol.setOnChange(new Bar.OnChange() {
             public void onChange(Bar b, float p, boolean committed)
             {
-                /* the bar spans 0..MAX_VOLUME, not 0..100: the ceiling is a product rule */
+                /* T9-36: the bar reads and writes STREAM_MUSIC directly -- it is a finger,
+                 * not a policy; voice volume is answered by the factory and never by us */
                 if (committed) MusicService.send(MusicActivity.this, "vol", null,
                         Math.round(p * MusicService.MAX_VOLUME));
             }

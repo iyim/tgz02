@@ -1,0 +1,35 @@
+# T9-36 evidence -- 播放音乐时语音调音量：音乐被暂停 + 音量被我们改动（改动前）
+
+## 复现（真机 192.168.1.9:5555，11-29 10:02）
+
+1. 起播：`am startservice ... MUSIC_CMD --es cmd play --es arg 晴天`
+   `10:02:05.708 T925MUSIC: cmd=play arg=晴天 vol=-1`
+   `10:02:06.596 T925MUSIC: playing: 晴天 dur=243989ms`
+2. PC 喇叭说「天猫精灵，音量调到30」。
+3. logcat：
+
+```
+11-29 10:02:22.725  1156  1156 I T925MUSIC: focus change=-2          <-- AUDIOFOCUS_LOSS_TRANSIENT -> pause()
+11-29 10:02:26.728  1050  1597 I tgt     : onTtsStart ALLOW id=1967813 by=native_session intent=volume seq=4 exp_ms=1795917754613 streaming=1 text_bytes=17
+11-29 10:02:27.002  1156  3579 I T925MUSIC: volume hint seq=4 cur=20 relative=false -> target=20
+11-29 10:02:28.770  1156  1156 I T925MUSIC: focus change=1           <-- AUDIOFOCUS_GAIN -> resume()
+11-29 10:02:34.265  1156  3579 I T925MUSIC: volume restored after listening: 5 -> 20
+```
+
+音频事件（dumpsys audio）：
+
+```
+11-29 10:02:26:766 setStreamVolume(stream:STREAM_MUSIC index:20 flags:0x1) from com.alibaba.ailabs.genie.smartapp
+11-29 10:02:29:408 setStreamVolume(stream:STREAM_MUSIC index:5  flags:0x0) from com.tgz02.voice   <-- 我们的压低
+11-29 10:02:34:229 setStreamVolume(stream:STREAM_MUSIC index:20 flags:0x0) from com.tgz02.voice   <-- 我们的还原
+```
+
+## 结论
+
+| 现象 | 真正来源 |
+|---|---|
+| 调音量时音乐自动暂停 | `MusicService.onAudioFocusChange(-2)` -> `pause()`；原厂每次开始聆听都会要一次焦点 |
+| 音量先被压到 5 再跳回 20 | 我们的"聆听压低"（25%）+ "聆听结束还原" |
+| "调音量不管用"的反复 | 我们一共 4 次碰过这个流：焦点还原、压低、还原、采纳 |
+
+用户决定（本轮）：**不压低、不自己控制音量，音量整体交回原厂。**

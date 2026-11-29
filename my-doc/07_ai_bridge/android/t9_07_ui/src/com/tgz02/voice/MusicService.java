@@ -5,15 +5,21 @@
  *
  *  1. CDN urls play directly on MediaPlayer (200 / Range 206), so no audio proxy is needed.
  *     Every play re-resolves, because a url lives for hours only.
- *  2. The factory ducks STREAM_MUSIC to ~50% whenever it speaks, and never restores it
- *     (03_factory_tts_duck.log). The guard thread below restores our target volume as soon
- *     as the factory dialog goes idle again.
- *  3. This unit has no AEC. T9-34: the "duck to 25% while listening" logic was REMOVED at the
- *     operator's request -- it masked voice volume commands. Music now keeps the user's level
- *     while the assistant listens; ASR may hear part of it (accepted trade-off).
- *  4. Playback survives the activity going away, so state lives here, not in the activity:
+ *  2. T9-36: THIS APP DOES NOT CONTROL THE VOLUME ANY MORE. The factory owns STREAM_MUSIC
+ *     (it is the only one that answers "把音量调到 30"), and every attempt to "help" --
+ *     duck while listening, restore after speech, adopt the volume keys -- turned into a
+ *     fight that made the user's own command look broken. Removed at the operator's
+ *     request: no ducking, no restoring, no adopting. The one writer left is the volume
+ *     bar on the player screen, which is a finger, not a policy.
+ *  3. T9-36: the player also never pauses on its own any more. It used to stop on
+ *     AUDIOFOCUS_LOSS_TRANSIENT, and the factory asks for focus every time it starts
+ *     listening -- so "把音量调到 20" paused the music (measured: focus change=-2 at
+ *     10:02:22 -> pause, focus change=1 at 10:02:28 -> resume). Focus is logged, nothing else.
+ *  4. This unit has no AEC, so music left loud can bury the assistant's own ears. That is
+ *     the accepted trade-off of 2 and 3: the factory hears what it hears.
+ *  5. Playback survives the activity going away, so state lives here, not in the activity:
  *     the UI reads static getters and gets a callback on every change.
- *  5. Single MediaPlayer + a generation counter: switching tracks while prepareAsync() is
+ *  6. Single MediaPlayer + a generation counter: switching tracks while prepareAsync() is
  *     still running is the classic crash here, so stale callbacks are dropped by generation.
  */
 package com.tgz02.voice;
@@ -38,7 +44,6 @@ import android.os.PowerManager;
 import android.util.Log;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,16 +64,14 @@ public final class MusicService extends Service
     static final int LOOP_OFF = 0, LOOP_ALL = 1, LOOP_ONE = 2;
 
     /**
-     * Volume policy (reworked after the operator reported that the keys did nothing):
+     * T9-36 volume policy: there is no policy. The factory sets STREAM_MUSIC (voice
+     * "把音量调到 N" is answered by the factory, see route=native intent=volume), the
+     * volume keys set it, the player bar below sets it. This service only *reads* it for
+     * the bar, and never writes it on its own initiative.
      *
-     *   - there is NO artificial ceiling; the user may go to 100 with the volume keys;
-     *   - a change made while the factory is NOT speaking is taken as the user's wish and
-     *     adopted as the new target (that is what the keys are);
-     *   - a drop that happened WHILE the factory was speaking is restored afterwards,
-     *     because that one is not the user (see 03_factory_tts_duck.log).
-     *
-     * The old code restored "target" on every tick where volume looked low, which fought the
-     * volume keys and made them appear broken.
+     * History that must not come back: a "restore target on focus gain" guard (it ate the
+     * command the user had just spoken), a "duck to 25% while listening" (it made 30 read
+     * back as 7), and a "restore after listening" (it jumped the level back up mid-answer).
      */
     static final int MAX_VOLUME = 100;
 
@@ -98,27 +101,10 @@ public final class MusicService extends Service
     private Music.Lrc lrc = Music.Lrc.EMPTY;
     private int loopMode = LOOP_ALL;
     private boolean shuffle;
-    private int targetVolume;
-    /** volume bookkeeping: one downward step is a finger, several in a row are the factory */
-    private int lastSeenVolume = -1;
-    private int dropSteps;
-    /** T9-35: worker 写的"刚刚执行了一条音量指令"的序号；变了就说明是语音在调音量 */
-    private long volHintSeq = -1;
-    /** T9-35: 聆听期间我们压低到的值（-1 = 当前没压） */
-    private int duckValue = -1;
-    /** T9-35: 单次唤醒最多压低多久（原厂 listening 窗口 8-12 s，压太久会被当成"音量坏了"） */
-    static final long DUCK_MAX_MS = 4000;
-    private long duckUntil;
-    /** T9-35: 这一轮 listening 已经压过就不再压，等 listening 结束再重新武装 */
-    private boolean duckArmed = true;
-    private int volumeBeforeDrop;
-    private long lastRestoreAt;
-    private int restoreTo = -1;
     private long pendingSeekMs = -1;
     private AudioManager am;
     private MediaSession session;
     private NotificationManager nm;
-    private Thread guard;
 
     /* ------------------------------------------------------------------ api */
 
@@ -208,7 +194,18 @@ public final class MusicService extends Service
 
     static boolean shuffleNow() { MusicService s = INSTANCE; return s != null && s.shuffle; }
 
-    static int volumeNow() { MusicService s = INSTANCE; return s == null ? 60 : s.targetVolume; }
+    /** the bar reads the real stream: whatever the factory or the keys set is what you see */
+    static int volumeNow()
+    {
+        MusicService s = INSTANCE;
+        if (s != null && s.am != null) {
+            try {
+                return Math.max(0, Math.min(MAX_VOLUME,
+                        s.am.getStreamVolume(AudioManager.STREAM_MUSIC)));
+            } catch (Throwable ignored) { }
+        }
+        return 0;
+    }
 
     /**
      * getDuration()/getCurrentPosition() are only legal in the prepared/started states.
@@ -240,15 +237,13 @@ public final class MusicService extends Service
         INSTANCE = this;
         am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        targetVolume = Math.max(0, Math.min(MAX_VOLUME, Music.volume(this)));
         shuffle = getSharedPreferences("music", MODE_PRIVATE).getBoolean("shuffle", false);
         loopMode = getSharedPreferences("music", MODE_PRIVATE).getInt("loop", LOOP_ALL);
         buildChannel();
         buildSession();
-        startGuard();
         restoreQueue();
-        Log.i(TAG, "service created target_vol=" + targetVolume + " loop=" + loopMode
-                + " shuffle=" + (shuffle ? 1 : 0));
+        Log.i(TAG, "service created vol=" + volumeNow() + " (volume owned by the factory, T9-36)"
+                + " loop=" + loopMode + " shuffle=" + (shuffle ? 1 : 0));
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId)
@@ -298,12 +293,10 @@ public final class MusicService extends Service
         } else if ("stop".equals(cmd)) {
             stopSelf();
         } else if ("vol".equals(cmd)) {
-            int want = vol >= 0 ? vol : targetVolume + (arg == null ? 0 : parseInt(arg, 0));
-            setTargetVolume(want, true);
-        } else if ("volup".equals(cmd)) {
-            setTargetVolume(targetVolume + 10, true);
-        } else if ("voldown".equals(cmd)) {
-            setTargetVolume(targetVolume - 10, true);
+            /* a finger on the player's volume bar -- the only place this app writes the
+             * stream, and it is an explicit gesture, not a policy (T9-36) */
+            int want = vol >= 0 ? vol : volumeNow() + (arg == null ? 0 : parseInt(arg, 0));
+            setVolumeByUser(want);
         } else if ("loop".equals(cmd)) {
             setLoop((loopMode + 1) % 3);
         } else if ("shuffle".equals(cmd)) {
@@ -683,21 +676,18 @@ public final class MusicService extends Service
         notifyUi();
     }
 
-    void setTargetVolume(int v, boolean apply)
-    {
-        targetVolume = Math.max(0, Math.min(MAX_VOLUME, v));
-        Music.setVolume(this, targetVolume);
-        if (apply && am != null) {
-            try { am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolume, 0); }
-            catch (Throwable t) { Log.w(TAG, "setStreamVolume: " + t); }
-        }
-        notifyUi();
-    }
+    /* ------------------------------------------------------------------ focus */
 
-    /* ------------------------------------------------------- focus & guard */
-
+    /**
+     * T9-36: focus is observed, never obeyed.
+     *
+     * The factory asks for focus every time it starts listening (measured: focus change=-2
+     * at 10:02:22, right after the wake word) and gives it back when its answer is over.
+     * Pausing there turned every voice volume command into "音乐自动暂停", which is exactly
+     * what the operator complained about. The factory's own ducking of the media stream
+     * (03_factory_tts_duck.log) is the factory's business as well: it owns STREAM_MUSIC now.
+     */
     private boolean focusHeld;
-    private boolean resumeOnGain;
 
     private void requestFocus()
     {
@@ -714,274 +704,21 @@ public final class MusicService extends Service
 
     public void onAudioFocusChange(int change)
     {
-        Log.i(TAG, "focus change=" + change);
-        if (change == AudioManager.AUDIOFOCUS_LOSS) {
-            pause();
-            resumeOnGain = false;
-        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            /* when the factory does take focus, remember the volume so GAIN can put it back */
-            restoreTo = targetVolume;
-            if (playing) { resumeOnGain = true; pause(); }
-        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-            restoreTo = targetVolume;
-        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
-            if (resumeOnGain) { resumeOnGain = false; resume(); }
-            /* T9-35：**不再在这里还原音量**。
-             * 原厂播完"好的，音量调到5"会先抢焦点、再还回来；旧代码在 GAIN 时把音量
-             * 还原成 LOSS 之前的目标（30），于是用户刚说的"调到5"被当场冲掉 —— 这就是
-             * "播放时语音调音量不管用"的真正原因（真机日志 09:25:09 原厂 5 → 09:25:13 我们 30）。
-             * 原厂压低播报的那个 burst 由 tick() 的连降检测负责还原，不依赖焦点。 */
-        }
+        /* 只记录：不 pause、不 resume、不 setStreamVolume（T9-36）。 */
+        Log.i(TAG, "focus change=" + change + " ignored (T9-36: playback and volume are the user's)");
     }
 
-    /** put back what the factory's duck took, but only if it is still gone */
-    private void restoreVolume(String why)
+    /** the volume bar under a finger -- the only writer this app has left */
+    void setVolumeByUser(int v)
     {
-        int want = restoreTo;
-        restoreTo = -1;
-        if (want <= 0 || am == null) return;
-        want = Math.max(0, Math.min(MAX_VOLUME, want));
-        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-        if (cur < want - 3) {
-            try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); } catch (Throwable ignored) { }
-            Log.i(TAG, "volume restored (" + why + "): " + cur + " -> " + want);
+        int want = Math.max(0, Math.min(MAX_VOLUME, v));
+        if (am != null) {
+            try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); }
+            catch (Throwable t) { Log.w(TAG, "setStreamVolume: " + t); }
         }
-    }
-
-    /**
-     * The two behaviours this device forces on us:
-     *  - the factory lowers STREAM_MUSIC when it speaks and never puts it back (restore us);
-     *  - T9-34: no ducking while listening (removed; it masked voice volume commands).
-     */
-    private void startGuard()
-    {
-        if (guard != null) return;
-        guard = new Thread(new Runnable() {
-            public void run() {
-                while (INSTANCE == MusicService.this) {
-                    try { Thread.sleep(1200); } catch (InterruptedException e) { return; }
-                    try { tick(); } catch (Throwable t) { }
-                }
-            }
-        }, "t925-guard");
-        guard.setDaemon(true);
-        guard.start();
-    }
-
-    /**
-     * Runs about once a second. Three cases, in this order:
-     *   1. (removed) listening no longer touches the volume;
-     *   2. factory is speaking  -> leave its duck alone, remember what to give back;
-     *   3. idle                 -> if it just spoke, restore what it took; otherwise adopt the
-     *                              current volume as the user's (that is the volume keys).
-     */
-    /**
-     * Volume supervision, once a second. Neither dialog.state nor audio focus told us when the
-     * factory ducks (measured: it lowers STREAM_MUSIC several steps with dialog=idle and no
-     * focus request), so the discriminator is the shape of the change:
-     *
-     *   - one step down  = a finger on the volume key  -> adopt it, never fight it;
-     *   - two or more in a row = the factory's duck    -> put back the value before the burst.
-     *
-     * While it is listening the volume is left alone (T9-34).
-     */
-    private void tick()
-    {
-        if (am == null) return;
-        long now = System.currentTimeMillis();
-
-        maybeReadVolumeHint(now);
-
-        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-
-        /* T9-35：聆听期间压低（本机没有 AEC，实测 30 音量下不压就完全听不见指令），
-         * 但压低必须**有界**：原厂的 listening 窗口会挂 8-12 秒，一直压着会让用户以为
-         * "音量被调小了还不恢复"。所以每次唤醒最多压 4 秒，之后立刻还原；
-         * 要再压必须等这一轮 listening 结束、下一轮唤醒重新开始。
-         * 压低期间用户说的音量指令由 worker 的 voice_volume.public.json 精确识别
-         * （见 maybeReadVolumeHint），不会被压低值带走。 */
-        boolean listening = playing && "listening".equals(voiceState());
-        if (listening) {
-            if (duckValue < 0 && duckArmed) {
-                duckUntil = now + DUCK_MAX_MS;
-                if (duckUntil > now) {
-                    int want = Math.max(3, targetVolume * 25 / 100);
-                    if (cur != want) {
-                        try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); } catch (Throwable ignored) { }
-                    }
-                    duckValue = want;
-                    lastSeenVolume = want;
-                    dropSteps = 0;
-                    return;
-                }
-            } else if (duckValue >= 0 && now < duckUntil) {
-                int want = Math.max(3, targetVolume * 25 / 100);
-                if (cur != want) {
-                    try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); } catch (Throwable ignored) { }
-                }
-                duckValue = want;
-                lastSeenVolume = want;
-                dropSteps = 0;
-                return;
-            }
-        } else {
-            duckArmed = true;
-        }
-
-        if (duckValue >= 0) {
-            /* 离开聆听 / 压低超时：还原到目标（目标可能刚被语音改过） */
-            int want = Math.max(0, Math.min(MAX_VOLUME, targetVolume));
-
-            duckValue = -1;
-            duckArmed = false;
-            if (cur != want) {
-                try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); } catch (Throwable ignored) { }
-                Log.i(TAG, "volume restored after listening: " + cur + " -> " + want);
-            }
-            lastSeenVolume = want;
-            lastRestoreAt = now;
-            dropSteps = 0;
-            notifyUi();
-            return;
-        }
-
-        boolean dropped = lastSeenVolume >= 0 && cur < lastSeenVolume;
-        boolean rose = lastSeenVolume >= 0 && cur > lastSeenVolume;
-
-        if (dropped) {
-            if (dropSteps == 0) volumeBeforeDrop = lastSeenVolume;
-            dropSteps++;
-            lastSeenVolume = cur;
-            /* a burst, and we have not just restored (a held key must still win eventually) */
-            if (dropSteps >= 2 && now - lastRestoreAt > 5000
-                    && volumeBeforeDrop - cur >= 1 && volumeBeforeDrop >= 10) {
-                Log.i(TAG, "volume restored (factory duck burst): " + cur + " -> "
-                        + volumeBeforeDrop);
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, volumeBeforeDrop, 0);
-                targetVolume = Math.min(MAX_VOLUME, volumeBeforeDrop);
-                Music.setVolume(this, targetVolume);
-                lastSeenVolume = volumeBeforeDrop;
-                lastRestoreAt = now;
-                dropSteps = 0;
-                notifyUi();
-            }
-            return;
-        }
-
-        if (rose) {
-            dropSteps = 0;
-            lastSeenVolume = cur;
-            if (cur != targetVolume) {
-                targetVolume = Math.min(MAX_VOLUME, cur);
-                Music.setVolume(this, targetVolume);
-                Log.i(TAG, "volume set by user: " + targetVolume);
-                notifyUi();
-            }
-            return;
-        }
-
-        /* unchanged: quietly follow it (covers a single press we sampled after it settled) */
-        lastSeenVolume = cur;
-        if (cur != targetVolume && now - lastRestoreAt > 1500 && dropSteps == 0) {
-            targetVolume = Math.min(MAX_VOLUME, cur);
-            Music.setVolume(this, targetVolume);
-            notifyUi();
-        }
-    }
-
-    /**
-     * T9-35：worker 执行"音量指令"时会写 voice_volume.public.json（只有 seq/ms/rule/arg）。
-     * 序号一变就说明音量是用户刚用语音调的：采纳当前值作为目标，并让"还原"安静一会儿。
-     * 没有这个文件（旧 worker）就完全不动作，按老逻辑走。
-     */
-    private void maybeReadVolumeHint(long now)
-    {
-        File f = new File("/data/local/tmp/t9_ui/voice_volume.public.json");
-        if (!f.exists() || !f.canRead()) return;
-        FileInputStream in = null;
-        try {
-            byte[] buf = new byte[512];
-            in = new FileInputStream(f);
-            int n = in.read(buf);
-            in.close();
-            in = null;
-            if (n <= 0) return;
-            String s = new String(buf, 0, n, "UTF-8");
-            int i = s.indexOf("\"seq\":");
-            if (i < 0) return;
-            int j = s.indexOf(',', i);
-            if (j < 0) j = s.indexOf('}', i);
-            if (j < 0) return;
-            long seq = Long.parseLong(s.substring(i + 6, j).trim());
-            if (seq == volHintSeq) return;
-            /* 第一次读到只当基线 —— 除非它很新（<10s）。否则"开机后第一句音量指令"
-             * 会被当成基线吞掉（真机实测：seq=1 的"调到10"没生效）。 */
-            if (volHintSeq < 0) {
-                int k = s.indexOf("\"ms\":");
-                long ms = 0;
-                if (k >= 0) {
-                    int e = s.indexOf(',', k);
-                    if (e > k) { try { ms = Long.parseLong(s.substring(k + 5, e).trim()); } catch (Throwable ignored) { } }
-                }
-                if (ms <= 0 || System.currentTimeMillis() - ms > 10000) {
-                    volHintSeq = seq;
-                    return;
-                }
-            }
-            volHintSeq = seq;
-            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-            boolean relative = s.indexOf("\"rule\":\"volume.up\"") >= 0
-                    || s.indexOf("\"rule\":\"volume.down\"") >= 0;
-            int want = cur;
-            if (relative && duckValue > 0) {
-                /* "大一点/小一点"是原厂在我们压低后的值上做的加减（例如压到 7 再加 10 = 17），
-                 * 换算回用户真正想要的音量：17 / 25% = 68。绝对指令（调到N）不需要换算。 */
-                want = (int) Math.round(cur * 100.0 / 25.0);
-            }
-            want = Math.max(0, Math.min(MAX_VOLUME, want));
-            if (want != targetVolume) {
-                targetVolume = want;
-                Music.setVolume(this, targetVolume);
-                notifyUi();
-            }
-            lastSeenVolume = cur;
-            dropSteps = 0;
-            lastRestoreAt = now;
-            restoreTo = -1;
-            Log.i(TAG, "volume hint seq=" + seq + " cur=" + cur + " relative=" + relative
-                    + " -> target=" + targetVolume);
-        } catch (Throwable t) {
-            Log.w(TAG, "volume hint read: " + t);
-        } finally {
-            if (in != null) { try { in.close(); } catch (Throwable ignored) { } }
-        }
-    }
-
-    /** dialog.state out of the worker's public status file: idle / listening / speaking */
-    private String voiceState()
-    {
-        File f = new File("/data/local/tmp/t9_ui/status.public.json");
-        if (!f.exists() || !f.canRead()) return "idle";
-        FileInputStream in = null;
-        try {
-            in = new FileInputStream(f);
-            byte[] buf = new byte[8192];
-            int n = in.read(buf);
-            if (n <= 0) return "idle";
-            String s = new String(buf, 0, n, "UTF-8");
-            int i = s.indexOf("\"dialog\"");
-            if (i < 0) return "idle";
-            int j = s.indexOf("\"state\"", i);
-            if (j < 0) return "idle";
-            int q1 = s.indexOf('"', s.indexOf(':', j) + 1);
-            int q2 = q1 < 0 ? -1 : s.indexOf('"', q1 + 1);
-            if (q1 < 0 || q2 < 0) return "idle";
-            return s.substring(q1 + 1, q2);
-        } catch (Throwable t) {
-            return "idle";
-        } finally {
-            if (in != null) try { in.close(); } catch (Throwable ignored) { }
-        }
+        Music.setVolume(this, want);
+        Log.i(TAG, "volume set by finger: " + want);
+        notifyUi();
     }
 
     /* ---------------------------------------------------------- persistence */
