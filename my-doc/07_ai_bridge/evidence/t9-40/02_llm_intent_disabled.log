@@ -1,0 +1,76 @@
+# T9-40-R1 device record -- LLM intent switched off, back to local keyword routing
+
+Device 192.168.1.9:5555. Worker sha256
+`60ea70dead9e2eff95cf6c06ae89f110f56b75a9dc4ebccacabd2fdd52638e17` (deployed through the Magisk
+module overlay). APK unchanged: 1.13.3 (18).
+
+## Switch
+
+```
+worker.conf:
+  llm_intent_enabled=0
+  llm_intent_shadow=0        <- 也必须 0：shadow 仍会同步调用模型，延迟一样存在
+  llm_intent_min_conf=450
+  llm_intent_timeout_ms=6000
+  llm_intent_max_ctx=3
+```
+
+Code stays in the tree (`llm_intent.[ch]` + `aiw_llm_stage()`); with both switches 0 the stage
+returns on its first `if`, so it costs nothing and logs nothing at all (see "no model" below).
+Also: the "factory-owned skipped" line is only printed when the stage is actually on, so the log
+can no longer be misread as "the model ran".
+
+## Latency: measured, same device, same phrases
+
+| path | intent decision | evidence |
+|---|---|---|
+| LLM (T9-40 on) | 1626 / 2515 / 2621 / 3409 / 4209 ms | `llm intent: ... ms=<n>` |
+| keyword (T9-40 off) | **0-1 ms** | `skill ok: ... took=0ms` / `took=1ms` |
+
+## Verified with the LLM off (real voice)
+
+```
+12:34:30 factory wake (onStartTalk): session=1969222
+12:34:34 registry SHADOW match: intent=music skill=music.play
+12:34:34 route=skill rule=music.play arg=play
+12:34:34 skill ok: skill=music code=OK took=1ms reply_bytes=18
+12:34:37 T925MUSIC: paused (focus-transient)      <- 聆听暂停（T9-38）
+12:34:41 T925MUSIC: dialog idle 2000ms -> resumed  <- 说完自动继续
+
+12:26:19 route=skill rule=music.ctrl arg=next ; skill ok took=0ms ; 播放器切到「晴天 (Live)」
+12:24:15 route=native intent=volume rule=volume.set arg=set:40 ; STREAM_MUSIC=40
+12:23:32 route=skill rule=music.play ; skill ok took=1ms
+```
+
+No model involvement after the switch:
+
+```
+--- count of llm lines after 12:23:20 ---
+0
+```
+
+## Noise seen while testing (not caused by this change)
+
+- `echo filter: drop ... reason=drop_no_command  text_bytes=12` -- 只听到"天猫精灵"，指令被截断。
+- `route=ai ... text_bytes=15` -- 只听成"天猫精灵下一"，关键词不命中，走 AI 回答（老行为）。
+  两次都是 PC 喇叭播报与唤醒窗口的边界问题，不是路由回归。
+
+## Operational note (cost me two reboots)
+
+重启后唤醒引擎可能不接收语音（`UnconvWakeupManager: feed when not started`，且完全没有
+`onStartTalk`）。本次的处理是重启一次厂商 `:core` 进程：
+
+```
+su -c 'pkill -f com.alibaba.ailabs.genie.smartapp:core'
+# 25_nlu_takeover.sh 20 s 内自动重新装/开 NLU 接管：installed=1 takeover=1
+```
+
+之后唤醒与识别立即恢复正常（12:33:56 重装完成 -> 12:34:30 正常唤醒）。这条写进操作手册，
+不算新问题。
+
+## Still open (unchanged by this round)
+
+- 原厂闹钟不落地：「明天早上七点叫我起床」ASR 正确、原厂 NLU code=0，但 AlarmManager 里没有
+  07:00 这一条（`1795993200000` 不存在）。`skill_alarm_enabled=0`（当年按"回归原厂闹钟"关掉）。
+  需要决定：切回本地闹钟技能，还是继续查原厂为什么只答不做。
+- 天气：只验证到 `route=native`，原厂播报内容未取证。

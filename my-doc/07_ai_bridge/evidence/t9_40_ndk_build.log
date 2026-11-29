@@ -6,7 +6,7 @@
 # cmd : D:\tgz02\OS\_analysis\tools\android-ndk-r21e\toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.cmd -O2 -Wall -Wextra -std=gnu99 -fPIE -pie -I D:\tgz02\OS\system\my-doc\07_ai_bridge\android -o D:\tgz02\OS\system\my-doc\07_ai_bridge\android\out\ai_worker D:\tgz02\OS\system\my-doc\07_ai_bridge\android\ai_worker.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\worker_util.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\event_reader.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\consumer_state.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\seq_gap.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\conv_context.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\worker_conf.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\worker_status.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\echo_filter.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\intent_route.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\utterance_gate.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\conv_session.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\t7_dup.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\session_ctrl.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\skill_dispatch.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\dead_letter.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\skill_registry.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\skill_manifest.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\skill_ownership.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\own_token.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\music_argv.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\llm_intent.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\provider.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\mock_provider.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\deepseek_provider.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\talk_tap.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\tg_inbox.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\ui_events.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\alarm_skill.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\tg_http.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\model_provider.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\model_cfg.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\model_json.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\doubao_provider.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\openai_provider.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\qwen_provider.c D:\tgz02\OS\system\my-doc\07_ai_bridge\android\model_call.c
 (no compiler output: 0 warning, 0 error)
 exit: 0
-artifact: ai_worker  445264 B  sha256=56f2a61ac109bb116bb03ba7877c708ec6e60f255fd9abf77b6e87612f794ce4
+artifact: ai_worker  445308 B  sha256=60ea70dead9e2eff95cf6c06ae89f110f56b75a9dc4ebccacabd2fdd52638e17
 # --- readelf -h (ELF header) ---
 ELF Header:
   Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 
@@ -20,7 +20,7 @@ ELF Header:
   Version:                           0x1
   Entry point address:               0x2c20
   Start of program headers:          52 (bytes into file)
-  Start of section headers:          443784 (bytes into file)
+  Start of section headers:          443828 (bytes into file)
   Flags:                             0x5000200, Version5 EABI, soft-float ABI
   Size of this header:               52 (bytes)
   Size of program headers:           32 (bytes)
@@ -63,7 +63,7 @@ Dynamic section at offset 0x58d28 contains 28 entries:
 # --- readelf -l (INTERP) ---
   INTERP         0x000154 0x00000154 0x00000154 0x00013 0x00013 R   0x1
       [Requesting program interpreter: /system/bin/linker]
-  LOAD           0x000000 0x00000000 0x00000000 0x531cc 0x531cc R E 0x1000
+  LOAD           0x000000 0x00000000 0x00000000 0x5323c 0x5323c R E 0x1000
   LOAD           0x054140 0x00055140 0x00055140 0x04edc 0x160269 RW  0x1000
    01     .interp 
    02     .interp .note.android.ident .dynsym .dynstr .gnu.hash .gnu.version .gnu.version_r .rel.dyn .rel.plt .plt .text .ARM.exidx .rodata .ARM.extab 

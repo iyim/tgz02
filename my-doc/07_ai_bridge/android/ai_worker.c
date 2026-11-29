@@ -3337,12 +3337,16 @@ static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
             factory_first = 1;
         }
         if (factory_first) {
-            w->llm_skipped_factory++;
             sk_id = skill_claim_id(w, slot->session, &ir, classified, &sk_req);
-            always("llm intent: event=%s skipped (factory-owned intent=%s rule=%s skill=%s) -> "
-                   "fast native path keeps the factory answer on its own clock",
-                   slot->event_id, ir_intent_name(ir.intent), ir.rule,
-                   fid != NULL ? fid : "-");
+            /* 只有模型真的开着时这条日志才有意义（"这次省掉了一次模型调用"）；
+             * 关闭时一行都不打，日志里才能干净地看出"没有模型参与"。 */
+            if (w->cfg.llm_intent_enabled || w->cfg.llm_intent_shadow) {
+                w->llm_skipped_factory++;
+                always("llm intent: event=%s skipped (factory-owned intent=%s rule=%s skill=%s) -> "
+                       "fast native path keeps the factory answer on its own clock",
+                       slot->event_id, ir_intent_name(ir.intent), ir.rule,
+                       fid != NULL ? fid : "-");
+            }
         } else if (aiw_llm_stage(w, slot, &ir, &classified) == 2) {
             sk_id = 0;
         } else {
