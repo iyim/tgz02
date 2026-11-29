@@ -1,0 +1,79 @@
+# T9-45 记录 -- 自动关闭屏幕（真机验证）
+
+设备 192.168.1.9:5555（Android 8.1 / API 27）。
+
+## 1. 为什么这台机器"从来不会自动关屏"
+
+```
+settings get system  screen_off_timeout     -> 60000
+settings get global  stay_on_while_plugged_in -> 7      ← 插电(AC/USB/无线)时永不熄屏
+dumpsys power:
+  mStayOn=true
+  mStayOnWhilePluggedInSetting=7
+  mWakefulness=Awake
+```
+
+出厂就是"插电保持唤醒"，所以超时设置等于没用。另外屏保是 `app.orchard.tv/…AerialDream`，
+即使超时也会先播屏保，看着像"没关"。
+
+## 2. 需要动的三项设置
+
+```
+settings put global stay_on_while_plugged_in 0     # 插电也允许息屏
+settings put system screen_off_timeout 60000       # 多久没操作自动关屏（毫秒）
+settings put secure screensaver_enabled 0          # 关掉 AerialDream，超时后直接休眠
+```
+
+（想保留屏保就把第三项设 1。）
+
+## 3. 真机验证
+
+```
+16:16:10  DREAMING_STARTED（屏保还在时的表现）
+关掉屏保后：
+16:18:11  PowerManagerService: Going to sleep due to screen timeout (uid 1000)
+          mWakefulness=Asleep
+```
+
+也就是：唤醒后不做任何操作，60 秒后系统自己休眠。设置项重启后仍然保持（reboot 后复查
+stay_on=0 / timeout=15000 为我当时的测试值，脚本已把它们统一成 60000）。
+
+## 4. 开机兜底脚本
+
+`/data/adb/service.d/26_screen_sleep.sh`（root，开机执行）：
+
+```
+SCREEN_OFF_MS=60000 sh /data/adb/service.d/26_screen_sleep.sh   # 想改多久就改这个
+```
+
+日志：`/data/local/tmp/t8/screen_sleep.log`
+
+```
+[2026-11-29 16:15:00] === screen sleep setup (timeout=60000ms) ===
+[2026-11-29 16:15:00] before: stay_on=0 timeout=15000
+[2026-11-29 16:15:01] after : stay_on=0 timeout=60000 screensaver=0
+```
+
+## 5. 立即关屏（语音）已经能用，不需要新代码
+
+```
+「天猫精灵，关闭屏幕」
+[aiw] route=native intent=screen_off rule=screen.keyword ... (factory answers)
+dumpsys power -> mWakefulness=Asleep
+```
+
+这是原厂 screen_off 链路（我们只放行、不重复执行），实测 12 秒内屏幕就黑了。
+
+## 6. 如果以后要"App 自己判断空闲再关屏"
+
+- `PowerManager.goToSleep()` 需要 `DEVICE_POWER`（系统签名/priv-app），我们的 uid 10071 拿不到；
+  直接调会抛 SecurityException。
+- 可行替代：root worker 执行 `/system/bin/input keyevent 223`（我们已有 root 通道与命令白名单），
+  或者继续用框架超时（本文件的做法，最省资源）。
+- 定时关屏（比如 21:30 强制关）：在 root 侧用 `sleep` 到点 + `input keyevent 223`，
+  或在 worker 里加一个"定时技能"，不需要系统权限。
+
+## 7. 备注
+
+调试中我把超时临时设成 15000 做过实验，最终统一为 60000；屏保开关也恢复为"关"
+（若产品要保留 AerialDream 屏保，把脚本里 SCREENSAVER=1 传进去即可）。
