@@ -1,0 +1,58 @@
+# T9-41 device record -- "界面先选 A，没播就换成 B"
+
+Device 192.168.1.9:5555. APK 1.13.5 (versionCode 20)
+sha256 `9311274859c75598811ecdb495ac0ac107c9809142013e4c29d4106ee1c010fe`.
+
+## 复现（1.13.3，修改前）
+
+说完「播放起床歌」：
+
+```
+12:50:41.809 cmd=play arg=起床歌
+12:50:41.992 track switch -> index=2 hold_for_focus=1      <- 界面已经切到第 2 首
+12:50:42.214 resolve failed: 起床歌
+12:50:42.214 skip after failure #1
+12:50:42.714 track switch -> index=8                        <- 又跳到第 8 首
+12:50:43.398 playing: 快乐起床歌
+```
+
+根因：`playAt()` 先改 queue 索引 + 刷新界面，**之后**才向服务端要直链；
+直链拿不到时走 `failAndSkip()`，于是屏幕上出现"选了 A、没播就换 B"。
+另外随机播放开着，跳过时是随机挑一首（index=8），看起来更莫名其妙。
+
+不是同一条指令被投递两次（worker 侧只有一条 `skill music: play q=起床歌`）。
+
+## 修法（1.13.5）
+
+1. **先解析、后切歌**：`playAt(at, attempt)` 先拿直链，拿到才提交索引 / 刷新界面 / 换播放器。
+   解析失败时按**队列顺序**换下一个候选（队列顺序就是搜索相关度），最多 3 个候选，
+   界面全程不动。
+2. 解析失败原因要能看见：`Music.Api.Play` 增加 `reason`（HTTP/异常/服务端 error 字段），
+   日志打成 `resolve failed: index=.. title=.. reason=.. try=n/3`。
+3. 随机播放只负责"自动前进"，不参与"解析失败换候选"。
+
+## 验证（1.13.5，真机）
+
+```
+12:54:32.258 resolve try #1: index=2 title=起床歌
+12:54:32.586 resolve failed: index=2 title=起床歌 reason=no playable url try=1/3
+12:54:32.586 resolve try #2: index=3 title=起床歌
+12:54:32.917 track switch -> index=3 title=起床歌 quality=128     <- 全程只有一次切换
+12:54:33.126 playing: 起床歌 dur=72197ms
+```
+
+正常歌与切歌（各一次 resolve、一次 switch）：
+
+```
+12:55:02.945 resolve try #1: index=0 title=晴天
+12:55:03.247 track switch -> index=0 title=晴天 quality=128
+
+12:55:24.712 resolve try #1: index=12 title=晴天 (Live)
+12:55:25.023 track switch -> index=12 title=晴天 (Live) quality=128
+```
+
+## 遗留（后端，不是播放器）
+
+`起床歌` 的第 1 个搜索结果（index=2）服务端返回 **no playable url**。现在这会让播放器
+安静地换下一个同名候选，不再闪屏；但那个曲目本身仍然放不出来，需要后端/曲库侧看
+（hash 不在 CDN 缓存、或版权受限）。选中播放的 index=3 可以正常出音。

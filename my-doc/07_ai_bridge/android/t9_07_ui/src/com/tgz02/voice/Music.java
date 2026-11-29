@@ -396,6 +396,8 @@ public final class Music {
         public static final class Play {
             public String url = "";
             public String quality = "";
+            /** T9-41：解析失败的原因（HTTP 状态/异常/服务端 error），只进日志 */
+            public String reason = "";
         }
 
         public static Play resolvePlay(Context c, Track t, String quality) {
@@ -405,11 +407,15 @@ public final class Music {
                         + enc(TextUtils.isEmpty(quality) ? "320" : quality);
                 if (t.mixSongId > 0) path += "&album_audio_id=" + t.mixSongId;
                 JSONObject o = get(c, path);
-                if (o == null) return out;
+                if (o == null) { out.reason = "null body"; return out; }
                 out.url = o.optString("url", "");
                 out.quality = o.optString("quality", "");
+                if (out.url.length() == 0) {
+                    out.reason = o.optString("error", o.optString("msg", "no url in response"));
+                }
                 return out;
             } catch (Throwable t2) {
+                out.reason = t2.getClass().getSimpleName() + ": " + t2.getMessage();
                 return out;
             }
         }

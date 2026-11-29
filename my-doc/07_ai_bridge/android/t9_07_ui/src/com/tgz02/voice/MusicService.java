@@ -83,6 +83,9 @@ public final class MusicService extends Service
      */
     static final int MAX_VOLUME = 100;
 
+    /** T9-41：解析失败时最多换几个候选（换的时候界面完全不动，避免"闪一下就换歌"） */
+    static final int RESOLVE_TRIES = 3;
+
     /* ------------------------------------------------------------------ state */
 
     interface Ui { void onMusic(); }
@@ -454,7 +457,20 @@ public final class MusicService extends Service
         playAt(at < 0 ? 0 : at);
     }
 
-    void playAt(int at)
+    void playAt(int at) { playAt(at, 0); }
+
+    /**
+     * T9-41: resolve BEFORE the UI moves.
+     *
+     * What the user saw: "显示屏先选了 A，还没出声就换成 B". The player used to switch the
+     * queue index, refresh the UI and only then ask the server for a CDN url; when that
+     * request failed it skipped to another track, so the screen showed a song that never
+     * played. Now the candidate is resolved first (up to RESOLVE_TRIES candidates), and the
+     * index / UI / player only change for a track we know we can play.
+     *
+     * `attempt` is the resolve-retry counter, not a user-visible state.
+     */
+    private void playAt(final int at, final int attempt)
     {
         final int gen;
         final Music.Track t;
@@ -464,26 +480,21 @@ public final class MusicService extends Service
          * armed for exactly that one resume. Otherwise the new track starts immediately and
          * no stale arming may survive the switch. */
         final boolean holdForFocus = resumeGate.armed();
-        startPaused = holdForFocus;
-        if (!holdForFocus) resumeGate.disarm();
+        if (attempt == 0) {
+            startPaused = holdForFocus;
+            if (!holdForFocus) resumeGate.disarm();
+        }
         synchronized (lock) {
             if (at < 0 || at >= queue.size()) { startPaused = false; return; }
-            index = at;
             t = queue.get(at);
             gen = ++generation;
         }
-        Log.i(TAG, "track switch -> index=" + at + " hold_for_focus=" + (holdForFocus ? 1 : 0)
+        Log.i(TAG, "resolve try #" + (attempt + 1) + ": index=" + at + " title=" + t.title()
+                + " hold_for_focus=" + (holdForFocus ? 1 : 0)
                 + " gate[" + resumeGate.describe() + "]");
-        errorText = "";
-        qualityTag = "";
-        prepared = false;
-        playing = false;
         resolving = true;
-        lrc = Music.Lrc.EMPTY;
-        pendingSeekMs = -1;
-        releasePlayer();
+        errorText = "";
         notifyUi();
-        saveQueue();
 
         io.execute(new Runnable() {
             public void run() {
@@ -493,22 +504,51 @@ public final class MusicService extends Service
                 main.post(new Runnable() {
                     public void run() {
                         if (gen != generation) return;       /* superseded: drop */
-                        resolving = false;
-                        lrc = lyr;
                         if (got == null || got.url.length() == 0) {
-                            errorText = "解析失败：" + t.title();
-                            Log.w(TAG, "resolve failed: " + t.title());
+                            /* 这一首解析不出来：先换候选，界面一点都不动 */
+                            Log.w(TAG, "resolve failed: index=" + at + " title=" + t.title()
+                                    + " reason=" + (got == null ? "null" : got.reason)
+                                    + " try=" + (attempt + 1) + "/" + RESOLVE_TRIES);
+                            if (attempt + 1 < RESOLVE_TRIES) {
+                                playAt(nextCandidateIndex(at), attempt + 1);
+                                return;
+                            }
+                            resolving = false;
+                            errorText = "这几首都放不了，换个歌单调调";
+                            Log.w(TAG, "resolve gave up after " + RESOLVE_TRIES
+                                    + " candidates (nothing was switched on screen)");
                             notifyUi();
-                            failAndSkip();
                             return;
                         }
+                        /* 到这里才真正切歌：索引、界面、播放器一起换 */
+                        synchronized (lock) { index = at; }
+                        resolving = false;
+                        lrc = lyr;
                         resolvedQuality = got.quality;
+                        qualityTag = "";
+                        prepared = false;
+                        playing = false;
+                        pendingSeekMs = -1;
+                        Log.i(TAG, "track switch -> index=" + at + " title=" + t.title()
+                                + " quality=" + (got.quality == null ? "" : got.quality)
+                                + " hold_for_focus=" + (holdForFocus ? 1 : 0)
+                                + " gate[" + resumeGate.describe() + "]");
                         startPlayer(got.url, gen);
                         notifyUi();
+                        saveQueue();
                     }
                 });
             }
         });
+    }
+
+    /** next candidate for a failed resolve: 队列顺序就是搜索相关度，随机播放不参与这里 */
+    private int nextCandidateIndex(int from)
+    {
+        int n;
+        synchronized (lock) { n = queue.size(); }
+        if (n <= 1) return 0;
+        return (from + 1) % n;
     }
 
     private void startPlayer(String url, int gen)
