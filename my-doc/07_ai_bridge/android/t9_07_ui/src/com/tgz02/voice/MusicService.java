@@ -1117,13 +1117,14 @@ public final class MusicService extends Service
 
     /* ----------------------------------------------------------- notification */
 
-    private static final String CHANNEL = "tg-music";
+    /* T9-42：厂商控制中心是否按通道重要性过滤？先用 DEFAULT 试（问题调查中，见 evidence） */
+    private static final String CHANNEL = "tg-music-2";
 
     private void buildChannel()
     {
         if (android.os.Build.VERSION.SDK_INT < 26) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL, "音乐播放",
-                NotificationManager.IMPORTANCE_LOW);
+                NotificationManager.IMPORTANCE_DEFAULT);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }

@@ -1,0 +1,58 @@
+# T9-42 调查 -- 为什么原厂音乐能在控制中心出控制条，我们的不行
+
+设备 192.168.1.9:5555。APK 1.13.11 (versionCode 26) sha256 `b55db18d…`。
+
+## 1. 控制中心不是"通知列表"，它自己的代码只接厂商自己的播放器
+
+面板由 `com.android.systemui` 画，实际包是 `/system/app/AliSystemUI/AliSystemUI.apk`
+（只有资源，代码在 `oat/arm/AliSystemUI.vdex`）。把 vdex 里的 dex 抽出来看字符串，
+面板代码引用了：
+
+```
+com/alibaba/ailabs/genie/assistant/sdk/agmc/export/IAgmcPlayer$MusicControlType
+```
+
+`agmc` = 天猫精灵助手的**播放器控制接口**。也就是说：控制中心那张"正在播放"卡片
+是直接跟助手 SDK 的播放器（smartapp 里的 `MusicService`，uid 1000）打交道的，
+不是读 Android 的 MediaSession，也不是读通知。
+
+这解释了两件事：
+- 为什么只有原厂音乐（smartapp 自己的播放器）能出现在面板里；
+- 为什么我们把自己的播放器做成标准 MediaSession + MediaStyle 通知也看不见。
+
+## 2. 我实际验证过的三种状态（面板截图对比）
+
+| 时间 | 我们的通知状态 | 面板 |
+|---|---|---|
+| 13:08 | 普通通知，IMPORTANCE_LOW，音乐播放中 | 只有开关/滑条 |
+| 13:14 | MediaStyle + 3 个动作 + vis=PUBLIC，音乐播放中 | 同上 |
+| 13:16 | 通道换新 id，IMPORTANCE_DEFAULT，音乐播放中 | 同上 |
+
+同期 `dumpsys notification` 里通知一直存在：
+
+```
+pkg=com.tgz02.voice id=31250 channel=tg-music(-2)
+category=transport actions=3 vis=PUBLIC
+actions = [上一首][暂停][下一首]
+```
+
+## 3. 想复现"原厂卡片"没做成
+
+把 `skill_music_enabled` 临时设为 0 让播放命令回到原厂后，原厂自己的
+`MusicService com.alibaba.ailabs.genie.smartapp` 一直是 `state=STOPPED, actions=0`，
+这台演示机没绑账号，原厂播放器起不来 —— 所以"面板上那张卡片"我没能亲眼复现，
+但面板只认 agmc 接口这一点是代码里读出来的。
+
+## 4. 结论：面板要显示我们的歌，只有两条路
+
+| 方案 | 说明 | 风险 |
+|---|---|---|
+| 接进 agmc | 需要实现厂商 SDK 的播放器接口并被面板绑定（接口/服务注册在厂商私有 SDK 里） | 取决于厂商是否开放；不是我们能单方面完成的 |
+| 改 AliSystemUI | deodex vdex -> smali 补丁（让它同时读 MediaSession）-> 重打包 -> 系统签名 | 高：动系统 UI，升级/回滚都要留后路 |
+
+产品化替代（不碰 ROM）：首页迷你播放器 / 悬浮小条，两者都在我们自己的代码里。
+
+## 5. 现场恢复
+
+调查中误触了面板滑条：亮度已恢复 150/255，音量已恢复 30；
+`skill_music_enabled=1` 已写回，worker 已重启（pid 19365）；takeover 仍为 installed=1 takeover=1。
