@@ -1,0 +1,32 @@
+# T9-37 evidence -- 暂停保留，音量仍然不碰（真机实测）
+
+背景：T9-36 把"焦点变化只记录"一起删了，用户当场指正（"谁让你把暂停去掉的"）。
+这一轮只回滚暂停，音量部分保持撤出。
+
+APK 1.13.1（versionCode 16），sha256 `594b5c463e81a4e664ce3753765cb2703a8fc379a583d3b874a21c1b336f76da`。
+开机 takeover `installed=1 takeover=1`（10:19:24）。
+
+## 放音乐（50）后说「天猫精灵，音量调到30」
+
+```
+10:20:16.929  T925MUSIC: service created vol=50 (volume owned by the factory, T9-36)
+10:20:18.478  T925MUSIC: playing: 晴天 dur=243989ms
+
+10:20:34.416  T925MUSIC: focus change=-2 (volume untouched: the factory owns it)
+10:20:34.419  player piid:23 state:paused                     <-- 暂停回来了
+10:20:38.506  setStreamVolume(index:30) from com.alibaba.ailabs.genie.smartapp
+10:20:40.544  T925MUSIC: focus change=1  (volume untouched: the factory owns it)
+10:20:40.545  player piid:23 state:started                    <-- 说完自动继续
+
+=> STREAM_MUSIC = 30；com.tgz02.voice 写入次数 = 0（无 duck、无 restore）
+```
+
+## 规则（写死在代码注释里，防止再被"顺手"改掉）
+
+| 行为 | 现在的约定 |
+|---|---|
+| 原厂抢焦点（每次聆听） | 暂停音乐；焦点还回来时继续（T9-37 明确保留） |
+| STREAM_MUSIC | 只有原厂、音量键、播放器音量条会写；代码里没有任何自动写入 |
+| 聆听压低 | 已彻底删除（T9-36） |
+| 说完还原 | 已彻底删除（T9-36） |
+| worker 音量提示文件 | 已删除（T9-36），播放器不再读 |

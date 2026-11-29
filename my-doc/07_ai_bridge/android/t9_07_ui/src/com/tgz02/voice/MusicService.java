@@ -11,12 +11,13 @@
  *     fight that made the user's own command look broken. Removed at the operator's
  *     request: no ducking, no restoring, no adopting. The one writer left is the volume
  *     bar on the player screen, which is a finger, not a policy.
- *  3. T9-36: the player also never pauses on its own any more. It used to stop on
- *     AUDIOFOCUS_LOSS_TRANSIENT, and the factory asks for focus every time it starts
- *     listening -- so "把音量调到 20" paused the music (measured: focus change=-2 at
- *     10:02:22 -> pause, focus change=1 at 10:02:28 -> resume). Focus is logged, nothing else.
- *  4. This unit has no AEC, so music left loud can bury the assistant's own ears. That is
- *     the accepted trade-off of 2 and 3: the factory hears what it hears.
+ *  3. T9-37: the pause on focus STAYS. The factory asks for focus every time it starts
+ *     listening, so music stops while the assistant listens and resumes when focus comes
+ *     back (measured: focus change=-2 at 10:02:22 -> pause, change=1 at 10:02:28 -> resume).
+ *     T9-36 removed this by mistake; the operator restored it by hand with "谁让你把暂停
+ *     去掉的". Focus handling = pause/resume only, never the volume.
+ *  4. This unit has no AEC: with music paused for the assistant the mic is clean, which is
+ *     why the pause is kept and the volume is not touched.
  *  5. Playback survives the activity going away, so state lives here, not in the activity:
  *     the UI reads static getters and gets a callback on every change.
  *  6. Single MediaPlayer + a generation counter: switching tracks while prepareAsync() is
@@ -679,15 +680,22 @@ public final class MusicService extends Service
     /* ------------------------------------------------------------------ focus */
 
     /**
-     * T9-36: focus is observed, never obeyed.
+     * T9-37: the pause stays, the volume does not.
      *
      * The factory asks for focus every time it starts listening (measured: focus change=-2
      * at 10:02:22, right after the wake word) and gives it back when its answer is over.
-     * Pausing there turned every voice volume command into "音乐自动暂停", which is exactly
-     * what the operator complained about. The factory's own ducking of the media stream
-     * (03_factory_tts_duck.log) is the factory's business as well: it owns STREAM_MUSIC now.
+     * Pausing on that is wanted behaviour and must not be removed (the operator said so
+     * explicitly after T9-36 dropped it): music stops while the assistant listens, and
+     * resumes when the factory hands focus back.
+     *
+     * What is NOT wanted, and stays deleted: touching STREAM_MUSIC. The factory owns the
+     * level (it is the one that answers "把音量调到30"), so this listener never sets it --
+     * no restore, no duck, no adoption. Volume policy is only kept in the comments below so
+     * nobody re-adds it.
      */
     private boolean focusHeld;
+    /** true when the factory took the focus and we paused for it: give the music back on GAIN */
+    private boolean resumeOnGain;
 
     private void requestFocus()
     {
@@ -704,8 +712,16 @@ public final class MusicService extends Service
 
     public void onAudioFocusChange(int change)
     {
-        /* 只记录：不 pause、不 resume、不 setStreamVolume（T9-36）。 */
-        Log.i(TAG, "focus change=" + change + " ignored (T9-36: playback and volume are the user's)");
+        /* 焦点照旧处理（暂停/继续），音量一个字节都不碰（T9-36）。 */
+        Log.i(TAG, "focus change=" + change + " (volume untouched: the factory owns it)");
+        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            resumeOnGain = false;
+            pause();
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            if (playing) { resumeOnGain = true; pause(); }
+        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            if (resumeOnGain) { resumeOnGain = false; resume(); }
+        }
     }
 
     /** the volume bar under a finger -- the only writer this app has left */
