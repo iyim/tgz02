@@ -101,6 +101,8 @@ public final class MusicService extends Service
     /** volume bookkeeping: one downward step is a finger, several in a row are the factory */
     private int lastSeenVolume = -1;
     private int dropSteps;
+    /** T9-33: 聆听期间我们压到的音量（-1 = 当前没压），用来区分"我们压的"与"别人改的" */
+    private int duckValue = -1;
     private int volumeBeforeDrop;
     private long lastRestoreAt;
     private int restoreTo = -1;
@@ -779,9 +781,46 @@ public final class MusicService extends Service
 
         if (playing && "listening".equals(voiceState())) {
             int want = Math.max(5, targetVolume * 25 / 100);
+
+            /* T9-33 修复（用户反馈"播放时语音调音量不管用"）：
+             * 聆听期间我们把音量压到 25%，而语音"大一点/调到 30"是由原厂在这段时间里改的。
+             * 旧代码只看 cur != want 就压回去，于是用户听到的是"没反应"，聆听结束后又还原成旧目标。
+             * 现在：只要发现 cur 偏离了我们压住的值，就把这次变化**折算回真实目标**
+             * （cur / 25%），然后按新目标继续压。 */
+            if (duckValue >= 0 && cur != duckValue) {
+                int adopted = (int) Math.round(cur * 100.0 / 25.0);
+
+                adopted = Math.max(0, Math.min(MAX_VOLUME, adopted));
+                if (adopted != targetVolume) {
+                    targetVolume = adopted;
+                    Music.setVolume(this, targetVolume);
+                    Log.i(TAG, "volume adopted while ducked: cur=" + cur
+                            + " target=" + targetVolume);
+                    notifyUi();
+                }
+                want = Math.max(5, targetVolume * 25 / 100);
+            }
             if (cur != want) am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0);
+            duckValue = want;
             lastSeenVolume = want;
             dropSteps = 0;
+            return;
+        }
+        if (duckValue >= 0) {
+            /* T9-33：刚结束聆听 —— 把我们压低的那 25% 还给（可能刚被语音改过的）目标值。
+             * 少了这一步，下面"静默跟随"分支会把 target 改回压低后的数字，用户听到的就是
+             * "说了音量，回头一看还是原来那么小"。 */
+            int want = Math.max(0, Math.min(MAX_VOLUME, targetVolume));
+
+            duckValue = -1;
+            if (cur != want) {
+                try { am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0); } catch (Throwable ignored) { }
+                Log.i(TAG, "volume restored after listening: " + cur + " -> " + want);
+            }
+            lastSeenVolume = want;
+            lastRestoreAt = now;
+            dropSteps = 0;
+            notifyUi();
             return;
         }
 
