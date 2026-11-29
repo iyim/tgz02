@@ -59,6 +59,24 @@ public class Tgz02App extends Application {
         } catch (Throwable t) {
             Log.w(TAG, "cannot start backend service: " + t);
         }
+
+        /* T9-49: 这台机器没有导航栏、也没有实体返回键。前台 App 一旦自己吃掉触摸
+         * （红果TV 播放页就是），屏幕上没有任何地方能发出 KEYCODE_BACK。
+         * 所以 UI 进程起来就把悬浮返回球挂上：点=BACK，长按=HOME。
+         * 需要 SYSTEM_ALERT_WINDOW 的 appop（部署脚本走 cmd appops set ... allow）。 */
+        try {
+            if (FloatingBackService.canDraw(this)) {
+                startService(new Intent(this, FloatingBackService.class));
+                Log.i(TAG, "back ball start requested");
+                appendDiag(this, "backball=start requested");
+            } else {
+                Log.i(TAG, "back ball skipped: SYSTEM_ALERT_WINDOW not granted");
+                appendDiag(this, "backball=skipped no SYSTEM_ALERT_WINDOW");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "cannot start back ball: " + t);
+            appendDiag(this, "backball=start failed " + t);
+        }
     }
 
     /** the process name as the kernel sees it; no permission needed, works on 8.1 (API 15+) */

@@ -1,0 +1,23 @@
+# T9-49 悬浮返回球：真机日志
+
+## 安装/授权
+com.tgz02.voice 1.13.24 (versionCode 39)，aapt2 dump badging 确认 uses-permission SYSTEM_ALERT_WINDOW
+SYSTEM_ALERT_WINDOW: allow   (cmd appops set)
+enabled_accessibility_services = com.tgz02.voice/com.tgz02.voice.BackAccessibilityService
+accessibility_enabled = 1
+
+## /data/data/com.tgz02.voice/files/bootstrap.log
+2026-11-29 18:40:23.416 backball=start requested
+2026-11-29 18:40:23.464 backball=shown x=978 y=280
+2026-11-29 18:40:23.469 a11y=connected
+2026-11-29 18:40:45.353 backball=back ok=true via=a11y
+2026-11-29 18:41:14.353 backball=back ok=true via=a11y
+2026-11-29 18:41:55.462 backball=back ok=true via=a11y
+2026-11-29 18:42:08.626 backball=home ok=true
+
+## 红果TV 播放页（0 个可访问节点）点球一次
+player:        0 nodes
+after ball tap: 21 nodes :: 首页 | 随心看 | 找剧   <- 直接退出播放页
+
+## dumpsys accessibility
+services:{Service[label=布丁助手, feedbackType[FEEDBACK_GENERIC], capabilities=0, eventTypes=, notificationTimeout=0]}

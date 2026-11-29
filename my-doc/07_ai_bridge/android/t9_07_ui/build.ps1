@@ -153,7 +153,9 @@ $srcFiles = @(
     "src\com\tgz02\voice\FocusResume.java",
     "src\com\tgz02\voice\FrostPanel.java",
     "src\com\tgz02\voice\MusicService.java",
-    "src\com\tgz02\voice\MusicActivity.java"
+    "src\com\tgz02\voice\MusicActivity.java",
+    "src\com\tgz02\voice\BackAccessibilityService.java",
+    "src\com\tgz02\voice\FloatingBackService.java"
 ) | ForEach-Object { Join-Path $here $_ }
 foreach ($f in $srcFiles) { if (-not (Test-Path $f)) { throw "missing source $f" } }
 if ($Test) {
