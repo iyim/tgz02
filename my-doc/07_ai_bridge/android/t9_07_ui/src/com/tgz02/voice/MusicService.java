@@ -1128,6 +1128,12 @@ public final class MusicService extends Service
         nm.createNotificationChannel(ch);
     }
 
+    /**
+     * T9-42: 这台机器的"下拉"其实是厂商的控制中心（只有开关和亮度/音量），**不渲染任何通知**，
+     * 所以通知在哪儿都看不到。能做的是把它做成一条真正合格的媒体通知（MediaStyle + 三个动作 +
+     * 公开可见），这样：任何会显示通知的 SystemUI / 锁屏 / 投屏都能直接控歌；
+     * 同时它也仍然是前台服务的锚点（进程不被回收）。
+     */
     private Notification notification()
     {
         Music.Track t = currentTrack();
@@ -1142,8 +1148,39 @@ public final class MusicService extends Service
                 : new Notification.Builder(this);
         b.setContentTitle(title).setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentIntent(pi).setOngoing(playing).setOnlyAlertOnce(true);
+                .setContentIntent(pi).setOngoing(playing).setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setVisibility(Notification.VISIBILITY_PUBLIC);
+        /* 三个动作都能直接落到服务里（命令通道和界面按钮完全一样） */
+        b.addAction(new Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this,
+                        android.R.drawable.ic_media_previous),
+                "上一首", cmdPending(11, "prev")).build());
+        b.addAction(new Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this,
+                        playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play),
+                playing ? "暂停" : "播放", cmdPending(12, playing ? "pause" : "resume")).build());
+        b.addAction(new Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this,
+                        android.R.drawable.ic_media_next),
+                "下一首", cmdPending(13, "next")).build());
+        if (session != null) {
+            try {
+                b.setStyle(new Notification.MediaStyle()
+                        .setMediaSession(session.getSessionToken())
+                        .setShowActionsInCompactView(0, 1, 2));
+            } catch (Throwable ignored) { }
+        }
         return b.build();
+    }
+
+    /** 通知栏按钮 -> 同一条命令通道（不新开路径，行为与界面按钮一致） */
+    private PendingIntent cmdPending(int code, String cmd)
+    {
+        Intent it = new Intent(this, MusicService.class);
+        it.setAction(ACTION_CMD);
+        it.putExtra(EXTRA_CMD, cmd);
+        return PendingIntent.getService(this, code, it, PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     private void updateNotification()
