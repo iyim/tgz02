@@ -85,3 +85,16 @@ if [ "${FORCE_TIMEOUT:-0}" = "1" ]; then settings put system screen_off_timeout 
 
 截图：`04_settings_final.png`（限宽+单行副标题）、`05_sleep_picker.png`（时间单选框）。
 真机点选验证：选"1 分钟" -> settings get system screen_off_timeout = 60000，页面行尾同步变成"1 分钟 ›"。
+
+## 8. 选项补充（用户要求）
+
+自动关屏的选择项从 6 个增加到 8 个：
+
+```
+30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟 / 20 分钟 / 30 分钟 / 永不
+```
+
+真机验证（1.13.23 / versionCode 38 / sha256 9157a6c4…）：
+  选"20 分钟" -> screen_off_timeout = 1200000（20×60×1000）✔
+  再选"1 分钟" -> 60000 ✔
+截图：`06_sleep_picker_8_options.png`（8 项全显示、当前项打勾）、`07_settings_after.png`。

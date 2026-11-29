@@ -40,8 +40,8 @@ public class SettingsHomeActivity extends V3Shell {
     View buildBody() { return null; }
 
     /* T9-46：自动关屏的可选值与文案（写的是系统设置 SCREEN_OFF_TIMEOUT） */
-    static final int[] SLEEP_MS = { 30000, 60000, 120000, 300000, 600000, Integer.MAX_VALUE };
-    static final String[] SLEEP_LABEL = { "30 秒", "1 分钟", "2 分钟", "5 分钟", "10 分钟", "永不" };
+    static final int[] SLEEP_MS = { 30000, 60000, 120000, 300000, 600000, 1200000, 1800000, Integer.MAX_VALUE };
+    static final String[] SLEEP_LABEL = { "30 秒", "1 分钟", "2 分钟", "5 分钟", "10 分钟", "20 分钟", "30 分钟", "永不" };
 
     private int sleepNow()
     {
