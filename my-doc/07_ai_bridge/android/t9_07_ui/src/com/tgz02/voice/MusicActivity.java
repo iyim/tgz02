@@ -37,6 +37,8 @@ import java.util.List;
 public final class MusicActivity extends Activity implements MusicService.Ui {
 
     private static final int MODE_LYRIC = 0, MODE_QUEUE = 1, MODE_PLAYLIST = 2, MODE_ACCOUNT = 3;
+    /** 控制栏高度（dp）：栏浮在内容之上，滚动区按它让位 */
+    private static final int BAR_H_DP = 112;
 
     private final Handler h = new Handler(Looper.getMainLooper());
 
@@ -117,8 +119,9 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
 
     private View build()
     {
-        /* T9-43：控制栏改成"浮在内容之上"的一层，这样它下面是真的有内容（歌词/封面），
-         * 磨砂才有东西可糊；否则栏和内容互不重叠，永远是实色。 */
+        /* T9-52：控制栏从"浮在内容之上"改成"垂直布局的最后一格"。
+         * 之前那层覆盖导致歌词/队列最后几行永远压在栏底下（实测第 7 行、第 28 行都被切掉）。
+         * 磨砂不受影响：FrostPanel 拍的是"栏上方同高度的一条"，不是栏背后的内容。 */
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Ui4.bg(this));
 
@@ -142,10 +145,9 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         FrostPanel bar = (FrostPanel) controlBar();
-        bar.setSource(root);                   /* 拍整个页面（拍摄瞬间把自己隐藏，见 FrostPanel） */
-        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui4.dp(this, 112), Gravity.BOTTOM);
-        root.addView(bar, blp);
+        bar.setSource(root);
+        col.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui4.dp(this, BAR_H_DP)));
         return root;
     }
 
@@ -254,6 +256,10 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
 
         rightScroll = new ScrollView(this);
         rightScroll.setVerticalScrollBarEnabled(false);
+        /* T9-52：栏已经是布局的最后一格，不再压住内容；这里只留一点底部呼吸空间，
+         * 让最后一行不会贴着栏顶那条分隔线。 */
+        rightScroll.setClipToPadding(false);
+        rightScroll.setPadding(0, 0, 0, Ui4.dp(this, 6));
         rightScroll.setOnTouchListener(new View.OnTouchListener() {
             public boolean onTouch(View v, MotionEvent e)
             {
