@@ -1,0 +1,33 @@
+﻿# T9-48 取证：前台 App 返回不回去 / 点不出返回按钮
+
+## 1) 系统没有导航栏（只有一条 15px 的 BottomBar）
+Window #1 Window{2dee24b u0 BottomBar}: package=com.android.systemui appop=SYSTEM_ALERT_WINDOW
+  mAttrs=WM.LayoutParams{(0,0)(fillx15) ... fl=#80840048 ... vsysui=0x600 ...}
+  mFrame=[0,585][1024,600]  canReceiveKeys()=false  mViewVisibility=0x0
+  vsysui=0x600 = LAYOUT_HIDE_NAVIGATION|LAYOUT_FULLSCREEN；fl 含 FLAG_NOT_FOCUSABLE
+  实测：点 (512,592)、从底边上滑到 (512,380) 均无任何反应，不弹面板/不弹返回键
+  settings: navigation_mode=null policy_control=null
+
+## 2) 前台 App 窗口（红果TV）
+mResumedActivity: com.hongguotv.nativeapp/.MainActivity
+  mAttrs=WM.LayoutParams{(0,0)(fillxfill) ... vsysui=0x1606 ...}
+  vsysui=0x1606 = IMMERSIVE_STICKY|HIDE_NAVIGATION|FULLSCREEN|LAYOUT_STABLE|LAYOUT_HIDE_NAVIGATION|LAYOUT_FULLSCREEN
+  -> 全屏沉浸，系统栏被自己关掉，屏幕上不可能出现系统返回按钮
+
+## 3) 播放页：点/滑全都没反应，只有返回键能退
+uiautomator dump 播放页: text 节点数 = 0
+input tap 512 300 (中心)   -> 仍是播放页，无任何浮层
+input tap 40 40  (左上角) -> 仍是播放页
+input swipe 200 300 -> 850 300 (右滑) -> 仍是播放页
+input swipe 512 200 -> 512 520 (下滑) -> 仍是播放页
+input keyevent 4  (返回键) -> 回到「剧集详情」  ✔
+
+## 4) 详情页「‹ 返回」要连点两下（第一下只给焦点）
+<node text="‹ 返回" class="android.widget.TextView" clickable="true" focusable="true" bounds="[51,31][118,73]" />
+open card            => ‹ 返回 | 剧集详情
+tap#1 (84,52)        => ‹ 返回 | 剧集详情   <- 没走
+tap#2 (84,52)        => 首页 | 随心看        <- 走了
+input keyevent 4     => 首页               <- 返回键一次就够
+
+## 5) HOME 键直接回桌面（桌面是我们的 App）
+input keyevent 3 -> mResumedActivity: com.tgz02.voice/.VoiceHomeActivity
