@@ -150,6 +150,7 @@ $srcFiles = @(
     "src\com\tgz02\voice\Music.java",
     "src\com\tgz02\voice\CoverCache.java",
     "src\com\tgz02\voice\Glyph.java",
+    "src\com\tgz02\voice\FocusResume.java",
     "src\com\tgz02\voice\MusicService.java",
     "src\com\tgz02\voice\MusicActivity.java"
 ) | ForEach-Object { Join-Path $here $_ }

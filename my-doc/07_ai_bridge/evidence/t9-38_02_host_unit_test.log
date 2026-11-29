@@ -1,0 +1,44 @@
+﻿# T9-38 host unit test -- FocusResume (the class shipped in the APK)
+# src: D:\tgz02\OS\system\my-doc\07_ai_bridge\android\t9_07_ui\src\com\tgz02\voice\FocusResume.java
+# javac: C:\Program Files\Java\jdk-21\bin\javac.exe
+== javac ==
+
+== java ==
+ok   1 pause requested on transient loss while playing
+ok   1 gate armed after the loss
+ok   1 grant resumes
+ok   1 gate consumed by the grant
+ok   1 a second grant does nothing (rule 3)
+ok   1 arms (want 1, got 1)
+ok   1 resumes (want 1, got 1)
+ok   2 no pause requested when nothing plays
+ok   2 gate stays idle
+ok   2 grant does not resume
+ok   2 arms (want 0, got 0)
+ok   3 user pause disarms
+ok   3 grant leaves it paused
+ok   3 resumes (want 0, got 0)
+ok   4 switch holds the new track
+ok   4 grant starts the NEW track
+ok   4 resumes (want 1, got 1)
+ok   4 and only once
+ok   5 switch disarms
+ok   5 grant does nothing
+ok   6 explicit resume disarms
+ok   6 later grant is inert
+ok   7 permanent loss pauses
+ok   7 permanent loss disarms
+ok   7 grant does nothing
+ok   8 second loss keeps one arming
+ok   8 first grant resumes
+ok   8 second grant does nothing
+ok   8 resumes (want 1, got 1)
+ok   9 grant with playback running must not resume
+ok   9 arming is dropped
+ok   9 resumes (want 0, got 0)
+ok   10 idle description
+ok   10 armed description
+ok   10 after resume
+
+checks=35 failed=0
+exit: 0

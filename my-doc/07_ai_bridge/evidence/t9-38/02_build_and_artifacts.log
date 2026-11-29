@@ -1,0 +1,35 @@
+# T9-38 build & artifacts (ARM32 / Android 8.1)
+
+## Host unit test (the class that ships in the APK)
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File t9_07_ui\tests\run_t9_38_focus_resume.ps1
+-> 35 checks, 0 failed   (evidence/t9-38_02_host_unit_test.log)
+```
+
+## ARM32 native build (ai_worker + worker_unit_test, NDK r21e / armeabi-v7a / API 26)
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File android\build.ps1 -LogName t9_38_ndk_build.log
+-> result: OK (0 warning, 0 error, both binaries dynamically linked, NEEDED libc.so)
+   evidence/t9_38_ndk_build.log
+   out/ai_worker sha256 bc2ddb9e25362e04fef6557334b999d82a6ca04a0c90a3c00e0b395320f05f46
+```
+
+## APK (dex only -- this app carries no native ABI; the ARM32 payload is the worker above)
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File t9_07_ui\build.ps1
+-> versionCode 18 / versionName 1.13.3 (from AndroidManifest.xml)
+   classes.dex   822,212 B  sha256 d01f9bc9e5354aac4593de4380037910fb93f7413598db1cd1edb02ee57be6ae
+   voice_ui.apk  4,512,314 B sha256 ec5f14f0fac89ade0a8fd37ab4651d07d720d652b445ce1610a7c705b52599f3
+   signer        CN=TGZ02-T904-probe (unchanged)
+```
+
+## Deployed on the device
+
+```
+adb install -r voice_ui.apk      -> versionName=1.13.3 (versionCode 18)
+/system/tgz02/bin/ai_worker       -> sha256 bc2ddb9e..  md5 9f3011c4bd..   (Magisk module overlay)
+/data/adb/service.d/25_nlu_takeover.sh -> boot takeover installed=1 takeover=1 (10:37:03)
+```

@@ -16,7 +16,13 @@
  *     back (measured: focus change=-2 at 10:02:22 -> pause, change=1 at 10:02:28 -> resume).
  *     T9-36 removed this by mistake; the operator restored it by hand with "谁让你把暂停
  *     去掉的". Focus handling = pause/resume only, never the volume.
- *  4. This unit has no AEC: with music paused for the assistant the mic is clean, which is
+ *  4. T9-38: who may undo that pause is a state machine (FocusResume, host-tested): a user
+ *     pause cancels it, a track switch holds the new track until the assistant is done, and
+ *     it fires at most once. The factory does NOT always hand the focus back (measured: it
+ *     keeps GAIN_TRANSIENT after a bare wake and the music stayed paused for minutes), so a
+ *     small watchdog takes our own pause back once the dialog has been idle for 2 s. That
+ *     watchdog only reads state -- it is not a volume guard.
+ *  5. This unit has no AEC: with music paused for the assistant the mic is clean, which is
  *     why the pause is kept and the volume is not touched.
  *  5. Playback survives the activity going away, so state lives here, not in the activity:
  *     the UI reads static getters and gets a callback on every change.
@@ -45,6 +51,7 @@ import android.os.PowerManager;
 import android.util.Log;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -242,6 +249,7 @@ public final class MusicService extends Service
         loopMode = getSharedPreferences("music", MODE_PRIVATE).getInt("loop", LOOP_ALL);
         buildChannel();
         buildSession();
+        startResumeWatch();
         restoreQueue();
         Log.i(TAG, "service created vol=" + volumeNow() + " (volume owned by the factory, T9-36)"
                 + " loop=" + loopMode + " shuffle=" + (shuffle ? 1 : 0));
@@ -262,7 +270,11 @@ public final class MusicService extends Service
 
     @Override public void onDestroy()
     {
-        Log.i(TAG, "service destroyed");
+        Log.i(TAG, "service destroyed (gate[" + resumeGate.describe() + "])");
+        /* T9-38 rule 4: nothing may come back to life after the service is gone */
+        resumeGate.disarm();
+        startPaused = false;
+        if (resumeWatch != null) { resumeWatch.interrupt(); resumeWatch = null; }
         destroyPlayer();
         abandonFocus();
         if (session != null) { try { session.release(); } catch (Throwable ignored) { } }
@@ -292,6 +304,9 @@ public final class MusicService extends Service
         } else if ("prev".equals(cmd)) {
             prev();
         } else if ("stop".equals(cmd)) {
+            /* T9-38: an explicit stop ends the whole story, including any pending resume */
+            resumeGate.disarm();
+            startPaused = false;
             stopSelf();
         } else if ("vol".equals(cmd)) {
             /* a finger on the player's volume bar -- the only place this app writes the
@@ -443,12 +458,22 @@ public final class MusicService extends Service
     {
         final int gen;
         final Music.Track t;
+        /* T9-38: a switch decides the playback state, so the gate is settled here. If we are
+         * paused only because the factory holds the focus, prepare the new track and start
+         * it when the focus comes back (the assistant is still speaking) -- the gate stays
+         * armed for exactly that one resume. Otherwise the new track starts immediately and
+         * no stale arming may survive the switch. */
+        final boolean holdForFocus = resumeGate.armed();
+        startPaused = holdForFocus;
+        if (!holdForFocus) resumeGate.disarm();
         synchronized (lock) {
-            if (at < 0 || at >= queue.size()) return;
+            if (at < 0 || at >= queue.size()) { startPaused = false; return; }
             index = at;
             t = queue.get(at);
             gen = ++generation;
         }
+        Log.i(TAG, "track switch -> index=" + at + " hold_for_focus=" + (holdForFocus ? 1 : 0)
+                + " gate[" + resumeGate.describe() + "]");
         errorText = "";
         qualityTag = "";
         prepared = false;
@@ -521,16 +546,34 @@ public final class MusicService extends Service
         if (p != mp) { try { p.release(); } catch (Throwable ignored) { } return; }
         prepared = true;
         consecutiveFailures = 0;
-        requestFocus();
         if (pendingSeekMs > 0) {
             p.seekTo((int) pendingSeekMs);
             pendingSeekMs = -1;
         }
+        if (startPaused && resumeGate.armed()) {
+            /* T9-38: the switch arrived while the factory holds the focus -- hold the new
+             * track at position 0 instead of talking over the assistant; the single focus
+             * grant resumes it. */
+            startPaused = false;
+            playing = false;
+            Music.Track t0 = currentTrack();
+            qualityTag = qualityOf(t0);
+            Log.i(TAG, "prepared, holding for focus: " + (t0 == null ? "?" : t0.title())
+                    + " gate[" + resumeGate.describe() + "]");
+            updateSession(false);
+            updateNotification();
+            notifyUi();
+            saveQueue();
+            return;
+        }
+        startPaused = false;
+        requestFocus();
         p.start();
         playing = true;
         Music.Track t = currentTrack();
         qualityTag = qualityOf(t);
-        Log.i(TAG, "playing: " + (t == null ? "?" : t.title()) + " dur=" + p.getDuration() + "ms");
+        Log.i(TAG, "playing: " + (t == null ? "?" : t.title()) + " dur=" + p.getDuration() + "ms"
+                + " gate[" + resumeGate.describe() + "]");
         updateSession(true);
         updateNotification();
         notifyUi();
@@ -556,6 +599,9 @@ public final class MusicService extends Service
     private void failAndSkip()
     {
         consecutiveFailures++;
+        /* T9-38 rule 4: a failure owns the state -- nothing may auto-resume on top of it */
+        resumeGate.disarm();
+        startPaused = false;
         Log.w(TAG, "skip after failure #" + consecutiveFailures);
         if (consecutiveFailures >= 3) {
             consecutiveFailures = 0;
@@ -599,7 +645,7 @@ public final class MusicService extends Service
     void next(boolean auto)
     {
         synchronized (lock) {
-            if (queue.isEmpty()) { return; }
+            if (queue.isEmpty()) { resumeGate.disarm(); startPaused = false; return; }
             if (shuffle) {
                 if (queue.size() == 1) { playAt(0); return; }
                 int pick = index;
@@ -613,6 +659,8 @@ public final class MusicService extends Service
             if (loopMode == LOOP_ALL) { playAt(0); return; }
         }
         /* end of queue, no loop: stop but keep the queue for "继续播放" */
+        resumeGate.disarm();          /* T9-38 rule 4: our own stop, no auto resume */
+        startPaused = false;
         releasePlayer();
         playing = false;
         updateSession(false);
@@ -622,7 +670,7 @@ public final class MusicService extends Service
     void prev()
     {
         synchronized (lock) {
-            if (queue.isEmpty()) return;
+            if (queue.isEmpty()) { resumeGate.disarm(); startPaused = false; return; }
             if (index > 0) { playAt(index - 1); return; }
             playAt(queue.size() - 1);
         }
@@ -630,20 +678,42 @@ public final class MusicService extends Service
 
     void pause()
     {
+        /* T9-38 rule 2: a pause the user asked for owns the state from now on -- the focus
+         * grant that arrives when the factory finishes speaking must NOT restart it. */
+        resumeGate.disarm();
+        pauseInternal("user");
+    }
+
+    /** the actual stop, without touching the resume gate (the focus path keeps it armed) */
+    private void pauseInternal(String why)
+    {
+        boolean was = playing;
+        if (was) pausedAtMs = System.currentTimeMillis();
         try { if (mp != null && playing) { mp.pause(); playing = false; } } catch (Throwable ignored) { }
         updateSession(false);
         updateNotification();
         notifyUi();
         saveQueue();
+        Log.i(TAG, "paused (" + why + "): was_playing=" + (was ? 1 : 0)
+                + " gate[" + resumeGate.describe() + "]");
     }
 
     void resume()
     {
+        /* an explicit resume also settles the question: nothing left to auto-resume */
+        resumeGate.disarm();
+        resumeInternal("user");
+    }
+
+    private void resumeInternal(String why)
+    {
         if (mp != null && prepared) {
+            if (playing) { notifyUi(); return; }          /* T9-38 rule 5: never start twice */
             try { requestFocus(); mp.start(); playing = true; } catch (Throwable ignored) { }
             updateSession(true);
             updateNotification();
             notifyUi();
+            Log.i(TAG, "resumed (" + why + "): gate[" + resumeGate.describe() + "]");
             return;
         }
         /* nothing loaded yet: continue where the queue left off, or start the first track */
@@ -680,22 +750,36 @@ public final class MusicService extends Service
     /* ------------------------------------------------------------------ focus */
 
     /**
-     * T9-37: the pause stays, the volume does not.
+     * T9-37/T9-38: the pause stays, the volume does not; and the pause is only ever undone
+     * when WE caused it.
      *
      * The factory asks for focus every time it starts listening (measured: focus change=-2
      * at 10:02:22, right after the wake word) and gives it back when its answer is over.
-     * Pausing on that is wanted behaviour and must not be removed (the operator said so
-     * explicitly after T9-36 dropped it): music stops while the assistant listens, and
-     * resumes when the factory hands focus back.
+     * Pausing on that is wanted behaviour (the operator said so explicitly after T9-36
+     * dropped it). Whether it may be resumed is decided by FocusResume, not by a bare flag:
+     *
+     *   - user pause        -> disarm  -> the grant must leave the music paused
+     *   - track change      -> the new track is prepared; if the pause came from the focus
+     *                          the gate stays armed, so the grant starts the NEW track
+     *   - stop / failure / destroy -> disarm
+     *   - grant             -> fires at most once, and only when nothing is playing
      *
      * What is NOT wanted, and stays deleted: touching STREAM_MUSIC. The factory owns the
-     * level (it is the one that answers "把音量调到30"), so this listener never sets it --
-     * no restore, no duck, no adoption. Volume policy is only kept in the comments below so
-     * nobody re-adds it.
+     * level (it answers "把音量调到30"), so this listener never sets it -- no restore, no
+     * duck, no adoption.
      */
     private boolean focusHeld;
-    /** true when the factory took the focus and we paused for it: give the music back on GAIN */
-    private boolean resumeOnGain;
+    /** T9-38: the whole "may I resume?" policy lives here, and is host-testable */
+    private final FocusResume resumeGate = new FocusResume();
+    /** T9-38: a track change arrived while we were paused for the factory */
+    private boolean startPaused;
+    /** T9-38: when the focus pause started (the watchdog needs a floor to avoid racing TTS) */
+    private volatile long pausedAtMs;
+    /** T9-38: the dialog-idle watchdog (which is NOT a volume guard: it only reads state) */
+    private Thread resumeWatch;
+    /** 4 samples at 500 ms: the assistant must look idle for two full seconds */
+    static final int RESUME_IDLE_SAMPLES = 4;
+    static final long RESUME_MIN_PAUSED_MS = 1500;
 
     private void requestFocus()
     {
@@ -715,12 +799,93 @@ public final class MusicService extends Service
         /* 焦点照旧处理（暂停/继续），音量一个字节都不碰（T9-36）。 */
         Log.i(TAG, "focus change=" + change + " (volume untouched: the factory owns it)");
         if (change == AudioManager.AUDIOFOCUS_LOSS) {
-            resumeOnGain = false;
-            pause();
+            boolean was = resumeGate.onLostPermanent(playing);
+            if (was) pauseInternal("focus-loss");
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            if (playing) { resumeOnGain = true; pause(); }
+            boolean was = resumeGate.onLostTransient(playing);
+            if (was) pauseInternal("focus-transient");
+            else Log.i(TAG, "focus transient while already paused: nothing to pause"
+                    + " gate[" + resumeGate.describe() + "]");
         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
-            if (resumeOnGain) { resumeOnGain = false; resume(); }
+            if (resumeGate.onGain(playing)) resumeInternal("focus-gain");
+            else Log.i(TAG, "focus grant: no resume (gate[" + resumeGate.describe()
+                    + "] playing=" + (playing ? 1 : 0) + ")");
+        }
+    }
+
+    /**
+     * T9-38: the factory does not always hand the focus back.
+     *
+     * Measured on 192.168.1.9: after a bare wake it keeps GAIN_TRANSIENT in the focus stack
+     * for minutes ("Audio Focus stack: com.alibaba.ailabs.genie.smartapp -- gain:
+     * GAIN_TRANSIENT") even though its session is over (factory_talk.log: "exit talk"), so a
+     * AUDIOFOCUS_GAIN never arrives and the music we paused for it stays paused forever --
+     * "唤醒一下就再也不放歌了".
+     *
+     * The worker's public status file does say when the assistant is done (measured states:
+     * idle -> listening (10:31:11..10:31:23) -> idle). So the pause is taken back when the
+     * dialog has looked idle for two seconds, through exactly the same one-shot gate: the
+     * grant path and this path cannot both fire, because the gate is consumed by whichever
+     * comes first. It never sets the volume (that is the factory's, T9-36).
+     */
+    private void startResumeWatch()
+    {
+        if (resumeWatch != null) return;
+        resumeWatch = new Thread(new Runnable() {
+            public void run() {
+                int idleHits = 0;
+                while (INSTANCE == MusicService.this) {
+                    try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+                    try {
+                        if (!resumeGate.armed() || playing) { idleHits = 0; continue; }
+                        if (System.currentTimeMillis() - pausedAtMs < RESUME_MIN_PAUSED_MS) {
+                            idleHits = 0;
+                            continue;
+                        }
+                        if (!"idle".equals(dialogState())) { idleHits = 0; continue; }
+                        idleHits++;
+                        if (idleHits < RESUME_IDLE_SAMPLES) continue;
+                        idleHits = 0;
+                        if (!resumeGate.onGain(playing)) continue;
+                        Log.i(TAG, "dialog idle for " + (RESUME_IDLE_SAMPLES * 500)
+                                + "ms -> take our own pause back gate[" + resumeGate.describe() + "]");
+                        main.post(new Runnable() {
+                            public void run() { resumeInternal("dialog-idle"); }
+                        });
+                    } catch (Throwable t) {
+                        Log.w(TAG, "resume watch: " + t);
+                    }
+                }
+            }
+        }, "t938-resume");
+        resumeWatch.setDaemon(true);
+        resumeWatch.start();
+    }
+
+    /** dialog.state out of the worker's public status file: idle / listening / speaking */
+    private String dialogState()
+    {
+        File f = new File("/data/local/tmp/t9_ui/status.public.json");
+        if (!f.exists() || !f.canRead()) return "";
+        FileInputStream in = null;
+        try {
+            in = new FileInputStream(f);
+            byte[] buf = new byte[4096];
+            int n = in.read(buf);
+            if (n <= 0) return "";
+            String s = new String(buf, 0, n, "UTF-8");
+            int i = s.indexOf("\"dialog\"");
+            if (i < 0) return "";
+            int j = s.indexOf("\"state\"", i);
+            if (j < 0) return "";
+            int q1 = s.indexOf('"', s.indexOf(':', j) + 1);
+            int q2 = q1 < 0 ? -1 : s.indexOf('"', q1 + 1);
+            if (q1 < 0 || q2 < 0) return "";
+            return s.substring(q1 + 1, q2);
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (in != null) try { in.close(); } catch (Throwable ignored) { }
         }
     }
 

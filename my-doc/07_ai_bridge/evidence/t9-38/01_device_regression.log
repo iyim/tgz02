@@ -1,0 +1,117 @@
+# T9-38 device regression -- pause/resume boundary for voice music control
+
+Device: 192.168.1.9:5555 (TG-Z02, Android 8.1, armeabi-v7a)
+Build under test: voice_ui.apk 1.13.3 / versionCode 18
+  sha256 ec5f14f0fac89ade0a8fd37ab4651d07d720d652b445ce1610a7c705b52599f3
+Worker: /system/tgz02/bin/ai_worker
+  sha256 bc2ddb9e25362e04fef6557334b999d82a6ca04a0c90a3c00e0b395320f05f46 (md5 9f3011c4bd..)
+Boot: nlu takeover `installed=1 takeover=1` (10:37:03); music started at STREAM_MUSIC=50.
+
+Log lines below are `T925MUSIC` unless marked `[aiw]` (worker log) or `final` (factory_talk).
+
+## S1 播放音乐 -> 唤醒 -> 聆听 -> 音乐暂停 -> 结束后恢复   PASS
+
+```
+10:34:21.325 focus change=-2 (volume untouched: the factory owns it)
+10:34:21.338 paused (focus-transient): was_playing=1 gate[armed arms=1 resumes=0]
+      piid:23 state:paused        (measured 4 s into the listening window)
+10:34:35.444 dialog idle for 2000ms -> take our own pause back gate[idle arms=1 resumes=1]
+10:34:35.462 resumed (dialog-idle): gate[idle arms=1 resumes=1]
+      piid:23 state:started       (measured 20 s after the wake)
+```
+Why the watchdog fires here: the factory kept GAIN_TRANSIENT in the focus stack after a bare
+wake (`dumpsys audio` showed `com.alibaba.ailabs.genie.smartapp -- gain: GAIN_TRANSIENT`
+minutes later, session already "exit talk"), so no AUDIOFOCUS_GAIN ever came and the old code
+left the music paused forever.
+
+## S2 播放音乐 -> 唤醒 -> 用户主动暂停 -> 结束后仍保持暂停   PASS
+
+```
+final  text = 天猫精灵暂停播放
+[aiw] 10:38:23 route=skill skill=music rule=music.ctrl arg=pause
+[aiw] 10:38:23 skill music: arg=pause
+10:38:18.549 focus change=-2 / 10:38:18.560 paused (focus-transient) gate[armed arms=1]
+10:38:23.098 cmd=pause arg= vol=-1
+10:38:23.108 paused (user): was_playing=0 gate[idle arms=1 resumes=0]
+10:38:25.244 focus change=1
+10:38:25.244 focus grant: no resume (gate[idle arms=1 resumes=0] playing=0)
+@28s: piid:23 state:paused
+```
+
+## S2b 唤醒 + 继续播放 (resume)   PASS
+
+```
+final  text = 天猫精灵继续播放
+10:39:01.728 cmd=resume arg= vol=-1
+10:39:01.757 resumed (user): gate[idle arms=1 resumes=0]
+10:39:01.824 focus change=-2 -> paused (focus-transient) gate[armed arms=2]
+10:39:03.824 focus change=1 -> resumed (focus-gain): gate[idle arms=2 resumes=1]
+@16s final state: piid:23 state:started
+```
+
+## S3 播放音乐 -> 聆听过程中切歌 -> 焦点恢复后状态正确   PASS
+
+```
+final  text = 天猫精灵下一曲
+[aiw] 10:39:26 route=skill skill=music rule=music.ctrl arg=next
+10:39:23.204 paused (focus-transient): was_playing=1 gate[armed arms=3 resumes=1]
+10:39:26.873 cmd=next arg= vol=-1
+10:39:26.874 track switch -> index=2 hold_for_focus=1 gate[armed arms=3 resumes=1]
+10:39:27.408 prepared, holding for focus: 晴天 gate[armed arms=3 resumes=1]
+10:39:29.891 dialog idle for 2000ms -> take our own pause back gate[idle arms=3 resumes=2]
+10:39:29.902 resumed (dialog-idle): gate[idle arms=3 resumes=2]
+@31s: piid:23 state:started     (new track, one single start)
+```
+The new track is prepared but held while the assistant is still talking, then starts on the
+single resume -- the switch does not talk over the answer.
+
+## S4 播放音乐 -> 连续两次唤醒 -> 不重复恢复、不异常启动   PASS
+
+```
+10:40:05.191 focus change=-2 -> 10:40:05.202 paused (focus-transient) gate[armed arms=4]
+      (second wake 5 s later while the music was already paused: no second pause, no re-arm)
+10:40:19.424 dialog idle for 2000ms -> take our own pause back gate[idle arms=4 resumes=3]
+10:40:19.445 resumed (dialog-idle): gate[idle arms=4 resumes=3]
+@25s: piid:23 state:started      (exactly one "resumed" line, no duplicate start)
+```
+
+## S5 播放音乐 -> 语音调到 30 -> 音乐恢复后音量仍为 30   PASS
+
+```
+final  text = 天猫精灵音量调到30
+10:40:45.057 focus change=-2 -> 10:40:45.068 paused (focus-transient) gate[armed arms=5]
+10:40:49.400 setStreamVolume(stream:STREAM_MUSIC index:30) from com.alibaba.ailabs.genie.smartapp
+10:40:53.448 focus change=1 -> 10:40:53.459 resumed (focus-gain): gate[idle arms=5 resumes=4]
+STREAM_MUSIC = 30 ;  setStreamVolume ... from com.tgz02.voice  = 0
+```
+
+## S6a 唤醒 + 上一曲 (prev)   PASS
+
+```
+final  text = 天猫精灵上一曲
+[aiw] route=skill skill=music rule=music.ctrl arg=prev
+10:41:31.887 cmd=prev -> track switch -> index=1 hold_for_focus=1
+10:41:33.481 prepared, holding for focus: 晴天 gate[armed arms=6]
+10:41:34.982 dialog idle for 2000ms -> take our own pause back gate[idle arms=6 resumes=5]
+10:41:34.997 resumed (dialog-idle)
+```
+
+## S6b 用户主动暂停后等 60 秒，不得自行恢复   PASS
+
+```
+10:41:58.436 paused (focus-transient) gate[armed arms=7]
+10:42:02.266 cmd=pause -> 10:42:02.279 paused (user) gate[idle arms=7 resumes=5]
+10:42:04.327 focus change=1 -> 10:42:04.328 focus grant: no resume (gate[idle arms=7])
+@65s: piid:23 state:paused
+```
+
+## Volume boundary -- production code audit (not a comment scan)
+
+```
+MusicService.java:  setStreamVolume ... 2 hits, both inside setVolumeByUser(int) (the volume
+                    bar under a finger); no other writer, no timer, no focus path
+ai_worker.c:        voice_volume|vol_hint -> 0 hits ; media volume|setStreamVolume -> 0 hits
+device:             setStreamVolume ... from com.tgz02.voice -> 0 (whole boot)
+```
+(AlarmRingingService keeps its own STREAM_ALARM ring-ramp/duck; that is the alarm feature,
+not music volume, and it is unchanged by this round.)

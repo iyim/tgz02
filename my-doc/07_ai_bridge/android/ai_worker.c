@@ -140,6 +140,7 @@ typedef struct {
      * 必须跨 Provider 重试保留：重试的是"同一件事"，不是"换一条路重新问模型"。 */
     int          pend_skill_id;
     char         pend_skill_text[T8_SK_TEXT_MAX + 1]; /* T9-16：闹钟原文（skill 执行时用） */
+    char         pend_skill_arg[64];      /* T9-38：结构化参数（music: play/pause/resume/next/prev） */
     t9_alarm_ctx al;                     /* T9-16：闹钟技能上下文 */
     char         gate_hold_path[T6B_PATH_MAX];
     char         route_publish_path[T6B_PATH_MAX];
@@ -2112,8 +2113,16 @@ static int skill_run(t6b_worker *w, t6b_reply *rep)
     t8_skill_req_init(&req, (t8_skill_id)w->pend_skill_id, w->pend.session_id);
     /* T9-16：把原文带进技能请求（闹钟时间解析用；其他技能不用） */
     snprintf(req.text, sizeof(req.text), "%s", w->pend_skill_text);
-    /* 本轮接管的技能（time.query）不需要参数。将来的带参技能在这里用
-     * t8_skill_req_arg() 填，参数只来自 intent_route 的结构化结果，绝不从自由文本现编。 */
+    /* T9-38：结构化参数（music.ctrl 的 play/pause/resume/next/prev）只来自 intent_route，
+     * 绝不从自由文本现编。缺了这一步，"暂停"会被执行成"点歌"。 */
+    if (w->pend_skill_arg[0] != '\0') {
+        if (t8_skill_req_arg(&req, w->pend_skill_arg) != T8_SK_OK) {
+            always("skill %s: arg rejected '%s' (argc=%d) -> running without it",
+                   name, w->pend_skill_arg, req.argc);
+        } else {
+            always("skill %s: arg=%s", name, w->pend_skill_arg);
+        }
+    }
     rc = t8_skill_execute(&w->sk, &req, &res);
     t0 = wu_now_ms() - t0;
 
@@ -3354,6 +3363,14 @@ static int uttq_pop_to_pend(t6b_worker *w, long long now_ms)
         snprintf(w->pend_skill_text, sizeof(w->pend_skill_text), "%s", slot->text);
     } else {
         w->pend_skill_text[0] = 0;
+    }
+    /* T9-38：技能的**结构化参数**必须一起带进 pend。真机 bug：music.ctrl 的
+     * arg=pause/next/prev 只出现在日志里，skill_run() 重新建请求时丢掉了它，于是
+     * "暂停"/"下一曲"全都退化成 "play"（放"我喜欢"歌单）。这里跨重试保留同一个值。 */
+    if (sk_id != 0 && ir.arg[0] != '\0') {
+        snprintf(w->pend_skill_arg, sizeof(w->pend_skill_arg), "%s", ir.arg);
+    } else {
+        w->pend_skill_arg[0] = 0;
     }
 
     /* T8-13：真实事件 -> 会话控制中心。route=ai 的 pend 建立即登记 AI 请求；
