@@ -44,6 +44,9 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
     private TextView coverFallback;
     private TextView title, sub, chipQuality, hint;
     private LinearLayout lyricBox;
+    /** T9-43：底部控制栏的磨砂半透明白底 */
+    private FrostPanel frost;
+    private String frostSig = "";
     private ScrollView rightScroll;
     private LinearLayout rightContent;
     private TextView rightHeader;
@@ -98,21 +101,39 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
 
     public void onMusic() { refreshAll(); }
 
+    /** T9-43：切歌/换封面时才重拍磨砂底（进度每 200 ms 跳一次，不能每次都拍） */
+    private void refreshFrost()
+    {
+        if (frost == null) return;
+        Music.Track t = MusicService.currentTrack();
+        String sig = t == null ? "" : (t.title() + "|" + t.cover);
+        if (!sig.equals(frostSig)) {
+            frostSig = sig;
+            frost.refresh();
+        }
+    }
+
     /* --------------------------------------------------------------- layout */
 
     private View build()
     {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        /* T9-43：控制栏改成"浮在内容之上"的一层，这样它下面是真的有内容（歌词/封面），
+         * 磨砂才有东西可糊；否则栏和内容互不重叠，永远是实色。 */
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Ui4.bg(this));
 
-        root.addView(topBar(), new LinearLayout.LayoutParams(
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        root.addView(col, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        col.addView(topBar(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui4.dp(this, 56)));
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.HORIZONTAL);
         content.setPadding(Ui4.dp(this, 16), 0, Ui4.dp(this, 16), 0);
-        root.addView(content, new LinearLayout.LayoutParams(
+        col.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         content.addView(albumColumn(), new LinearLayout.LayoutParams(
@@ -120,8 +141,11 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
         content.addView(lyricColumn(), new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        root.addView(controlBar(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui4.dp(this, 112)));
+        FrostPanel bar = (FrostPanel) controlBar();
+        bar.setSource(root);                   /* 拍整个页面（拍摄瞬间把自己隐藏，见 FrostPanel） */
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui4.dp(this, 112), Gravity.BOTTOM);
+        root.addView(bar, blp);
         return root;
     }
 
@@ -265,10 +289,11 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
 
     private View controlBar()
     {
-        LinearLayout bar = new LinearLayout(this);
+        FrostPanel bar = new FrostPanel(this);
         bar.setOrientation(LinearLayout.VERTICAL);
         bar.setPadding(Ui4.dp(this, 20), Ui4.dp(this, 4), Ui4.dp(this, 20), Ui4.dp(this, 8));
-        bar.setBackgroundColor(Ui4.surface(this));
+        /* T9-43：不再是实色底——磨砂半透明由 FrostPanel 自绘（模糊"栏上方一条"再压白雾） */
+        frost = bar;
 
         /* progress row */
         LinearLayout row1 = new LinearLayout(this);
@@ -459,6 +484,7 @@ public final class MusicActivity extends Activity implements MusicService.Ui {
         Music.Track t = MusicService.currentTrack();
         boolean playing = MusicService.isPlaying();
         boolean resolving = MusicService.isResolving();
+        refreshFrost();                      /* T9-43：切歌/换封面时重拍磨砂底 */
 
         if (playGlyph != null) playGlyph.setType(playing ? Glyph.PAUSE : Glyph.PLAY);
         if (loopChip != null) {
