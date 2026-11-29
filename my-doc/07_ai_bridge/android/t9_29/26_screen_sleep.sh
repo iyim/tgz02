@@ -21,7 +21,11 @@ say "=== screen sleep setup (timeout=${MS}ms) ==="
 say "before: stay_on=$(settings get global stay_on_while_plugged_in 2>/dev/null) timeout=$(settings get system screen_off_timeout 2>/dev/null)"
 
 settings put global stay_on_while_plugged_in 0
-settings put system screen_off_timeout "$MS"
+# 超时值现在由 App 的「设置 → 自动关屏」负责（写的是同一个 system 设置，重启后保留）。
+# 只有显式 FORCE_TIMEOUT=1 时开机才覆盖它。
+if [ "${FORCE_TIMEOUT:-0}" = "1" ]; then
+    settings put system screen_off_timeout "$MS"
+fi
 
 # 屏保（AerialDream）在超时后接管屏幕，看着像"没关"：默认关掉，让超时后直接休眠。
 # 想保留屏保就把 SCREENSAVER=1 传进来（或把下面一行删掉）。

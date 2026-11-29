@@ -39,6 +39,42 @@ public class SettingsHomeActivity extends V3Shell {
     @Override
     View buildBody() { return null; }
 
+    /* T9-46：自动关屏的可选值与文案（写的是系统设置 SCREEN_OFF_TIMEOUT） */
+    static final int[] SLEEP_MS = { 30000, 60000, 120000, 300000, 600000, Integer.MAX_VALUE };
+    static final String[] SLEEP_LABEL = { "30 秒", "1 分钟", "2 分钟", "5 分钟", "10 分钟", "永不" };
+
+    private int sleepNow()
+    {
+        try {
+            return android.provider.Settings.System.getInt(getContentResolver(),
+                    android.provider.Settings.System.SCREEN_OFF_TIMEOUT, 60000);
+        } catch (Throwable t) {
+            return 60000;
+        }
+    }
+
+    private String sleepLabel()
+    {
+        int cur = sleepNow();
+        for (int i = 0; i < SLEEP_MS.length; i++) if (SLEEP_MS[i] == cur) return SLEEP_LABEL[i];
+        return (cur / 1000) + " 秒";
+    }
+
+    private void cycleSleep()
+    {
+        int cur = sleepNow();
+        int idx = 0;
+        for (int i = 0; i < SLEEP_MS.length; i++) if (SLEEP_MS[i] == cur) idx = i;
+        int next = SLEEP_MS[(idx + 1) % SLEEP_MS.length];
+        try {
+            android.provider.Settings.System.putInt(getContentResolver(),
+                    android.provider.Settings.System.SCREEN_OFF_TIMEOUT, next);
+            toast("自动关屏：" + SLEEP_LABEL[(idx + 1) % SLEEP_LABEL.length]);
+        } catch (Throwable t) {
+            toast("改不了（缺 WRITE_SETTINGS：" + t.getClass().getSimpleName() + "）");
+        }
+        rebuild();
+    }
     void rebuild()
     {
         body.removeAllViews();
@@ -146,6 +182,12 @@ public class SettingsHomeActivity extends V3Shell {
             public void onClick(View v) { openFactoryMarket(); }
         });
         dc.addView(mk);
+        /* T9-46：自动关屏时长（写 system 设置 SCREEN_OFF_TIMEOUT，和框架超时同一份数据） */
+        LinearLayout sl = groupRow(0, "自动关屏", "无操作多久后自动黑屏 · 当前 " + sleepLabel());
+        sl.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { cycleSleep(); }
+        });
+        dc.addView(sl);
         LinearLayout br = groupRow(0, "开机自启", "开机就能用（由系统 init 脚本控制）");
         br.addView(Ui4.toggle(this, bootOn, new Runnable() {
             public void run() { writeFlag(VOICE_PATH, "boot", bootOn[0]);

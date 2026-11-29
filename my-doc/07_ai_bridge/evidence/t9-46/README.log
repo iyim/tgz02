@@ -1,0 +1,60 @@
+# T9-46 记录 -- 自动关屏时长放进桌面设置页
+
+APK 1.13.18 (versionCode 33) sha256 `f3473f2e…`。
+
+## 1. 位置
+
+「设置 → 设备」卡片里新增一行：
+
+```
+自动关屏
+无操作多久后自动黑屏 · 当前 1 分钟
+```
+
+截图：`01_settings_row.png`（1024x600，整页可见该行）。
+
+## 2. 交互
+
+点这一行循环切换，写的是系统的 `SCREEN_OFF_TIMEOUT`（和框架超时同一份数据）：
+
+```
+30 秒 → 1 分钟 → 2 分钟 → 5 分钟 → 10 分钟 → 永不 → 30 秒 …
+```
+
+真机点按实测（页面不动，只连点这一行）：
+
+```
+before     60000
+tap1      120000
+tap2      300000
+tap3      600000
+继续 3 下  60000（经 永不 / 30 秒 循环回来）
+```
+
+## 3. 需要的权限（这台机器的 App 装在 /data，系统不会自动给）
+
+- 清单新增 `android.permission.WRITE_SETTINGS`；
+- 开机脚本 `27_write_settings.sh`：`cmd appops set com.tgz02.voice WRITE_SETTINGS allow`（幂等），
+  日志 `/data/local/tmp/t8/write_settings.log`；
+- 重启复查：`screen_off_timeout=60000`、`stay_on_while_plugged_in=0`、
+  `WRITE_SETTINGS: allow` 全部保持。
+
+## 4. 配套调整：开机脚本不再和用户选择打架
+
+`26_screen_sleep.sh` 原来无条件写 `screen_off_timeout=60000`，会在重启后覆盖用户在设置页的选择。
+现在改成：
+
+```
+settings put global stay_on_while_plugged_in 0   # 这项是 global，需要 WRITE_SECURE_SETTINGS，仍由 root 脚本负责
+settings put secure screensaver_enabled 0        # 屏保关闭，超时后真休眠
+# 超时值由 App 负责；只有 FORCE_TIMEOUT=1 时才覆盖
+if [ "${FORCE_TIMEOUT:-0}" = "1" ]; then settings put system screen_off_timeout "$MS"; fi
+```
+
+验证：手动把超时设成 300000（5 分钟）再执行脚本，值仍是 300000。
+
+## 5. 为什么 stay_on 不放进 App
+
+`stay_on_while_plugged_in` 属于 **global** 设置，写它需要 `WRITE_SECURE_SETTINGS`（系统签名/priv-app），
+我们的 uid 10071 拿不到；而 `screen_off_timeout` 属于 system 设置，`WRITE_SETTINGS` 就够。
+所以分工是：**时长归 App，插电策略归 root 开机脚本**。
