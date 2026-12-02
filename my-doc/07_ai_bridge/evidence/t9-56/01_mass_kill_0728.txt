@@ -1,0 +1,26 @@
+12-03 07:28:38.984   747   822 I ActivityManager: Force stopping com.alibaba.ailabs.genie.screensaver appid=10025 user=0: from pid 747
+12-03 07:28:38.988   747   822 I ActivityManager: Force stopping com.alibaba.ailabs.genie.albums appid=1000 user=0: from pid 747
+12-03 07:28:42.663   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:48.
+12-03 07:28:42.669   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:48.
+12-03 07:28:42.671   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.681   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.681   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.700   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.702   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.721   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.721   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.738   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.746   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.759   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.766   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.769   317   317 I lowmemorykiller: Event upgraded to critical. memory pressure:47.
+12-03 07:28:42.899   747   791 I ActivityManager: Process com.google.android.inputmethod.pinyin (pid 5371) has died: prcp IMPB
+12-03 07:28:43.242   747 23787 I ActivityManager: Process com.tgz02.voice (pid 4804) has died: prcp FGS 
+12-03 07:28:43.323   747  1361 I ActivityManager: Process com.tgz02.voice:backend (pid 4819) has died: prcp FGS 
+12-03 07:28:43.331   747  4799 I ActivityManager: Process com.android.systemui (pid 5489) has died: vis  IMPF
+12-03 07:28:43.335   317   317 E lowmemorykiller: Error opening /proc/5123/oom_score_adj; errno=2
+12-03 07:28:43.335   747  4978 I ActivityManager: Process com.alibaba.ailabs.genie.smartapp:business (pid 4893) has died: vis  IMPF
+12-03 07:28:43.341   747   790 I ActivityManager: Process com.android.settings:SettingsProvider (pid 5123) has died: prcp BFGS
+12-03 07:28:43.349   747  4790 I ActivityManager: Process com.alibaba.ailabs.genie.smartapp:core (pid 4918) has died: fore BFGS
+12-03 07:28:43.350   317   317 E lowmemorykiller: Error opening /proc/4857/oom_score_adj; errno=2
+12-03 07:28:43.355   747   974 I ActivityManager: Process com.alibaba.ailabs.genie.smartapp (pid 4857) has died: vis  FGS 

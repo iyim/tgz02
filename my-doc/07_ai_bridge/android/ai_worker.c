@@ -51,6 +51,8 @@
 
 /* T9-55: defined next to t6b_worker_run(), but called from the command loop above it */
 static void aiw_oom_pin_tick(long long now);
+/* T9-56: same for the memory guard */
+static void aiw_mem_guard_tick(long long now);
 
 #ifdef _WIN32
 #  include <fcntl.h>
@@ -4306,6 +4308,8 @@ static int worker_loop(t6b_worker *w, const char **exit_reason)
         aiw_ui_publish_status(w, 0);
         /* T9-55: keep our own processes out of lmkd's first pick (needs root; no-op otherwise) */
         aiw_oom_pin_tick(wu_now_ms());
+        /* T9-56: 内存吃紧时先放 page cache；平时每 5 分钟留一行内存水位 */
+        aiw_mem_guard_tick(wu_now_ms());
 
         if (rc == 0) {
             if (w->cfg.idle_exit_ms > 0 && wu_now_ms() - w->last_activity_ms >= w->cfg.idle_exit_ms) {
@@ -4678,9 +4682,82 @@ static int aiw_pin_one(const char *pid, const char *tag)
     return 1;
 }
 
-static void aiw_oom_pin_tick(long long now)
+/* ---------------- T9-56: memory guard + sampler ----------------
+ * 2026-12-03 07:28:42 这台机器在 critical 压力下把 8 个进程一次性收了（连 systemui、
+ * genie:core 都在名单里）—— 说明不是 lmkd 单独挑我们，而是整机真的没内存了。
+ * 这里做两件事（都只在 root 下有效，失败只打日志）：
+ *   1) 每 30s 看一次 /proc/meminfo；MemAvailable 低于阈值就把 page cache 放掉
+ *      （/proc/sys/vm/drop_caches=3）—— 这台机器 Cached 常年 180MB 左右，
+ *      放掉它比让 lmkd 杀进程温和得多；
+ *   2) 每 5 分钟把 MemFree/MemAvailable/Cached 写一行日志，下次出事能直接看曲线。
+ * 阈值默认 200MB，可用 /data/local/tmp/t8/mem_guard_kb 覆盖（测试用）。
+ */
+#define AIW_MEM_GUARD_EVERY_MS   30000LL
+#define AIW_MEM_LOG_EVERY_MS     300000LL
+#define AIW_MEM_GUARD_LOW_KB     120000L   /* 按 MemFree 守，lmkd 看的就是它 */
+
+static void aiw_mem_read(long *avail, long *free_kb, long *cached)
 {
-    static long long last;
+    FILE *f = fopen("/proc/meminfo", "r");
+    char key[32], unit[8];
+    long val;
+
+    if (avail) *avail = -1;
+    if (free_kb) *free_kb = -1;
+    if (cached) *cached = -1;
+    if (f == NULL) return;
+    while (fscanf(f, "%31s %ld %7s", key, &val, unit) == 3) {
+        if (strcmp(key, "MemAvailable:") == 0) { if (avail) *avail = val; }
+        else if (strcmp(key, "MemFree:") == 0) { if (free_kb) *free_kb = val; }
+        else if (strcmp(key, "Cached:") == 0) { if (cached) *cached = val; }
+    }
+    fclose(f);
+}
+
+static long aiw_mem_guard_threshold(void)
+{
+    long v = AIW_MEM_GUARD_LOW_KB;
+    FILE *f = fopen("/data/local/tmp/t8/mem_guard_kb", "r");
+    if (f != NULL) {
+        if (fscanf(f, "%ld", &v) != 1 || v < 1000) v = AIW_MEM_GUARD_LOW_KB;
+        fclose(f);
+    }
+    return v;
+}
+
+static void aiw_mem_guard_tick(long long now)
+{
+    static long long last_check, last_log;
+    long avail, freeb, cached;
+
+    if (last_check == 0 || now - last_check >= AIW_MEM_GUARD_EVERY_MS) {
+        last_check = now;
+        aiw_mem_read(&avail, &freeb, &cached);
+        if (freeb >= 0) {
+            long th = aiw_mem_guard_threshold();
+            if (freeb < th) {
+                FILE *f = fopen("/proc/sys/vm/drop_caches", "w");
+                if (f != NULL) {
+                    fputs("3\n", f);
+                    fclose(f);
+                    aiw_mem_read(&avail, &freeb, &cached);
+                    always("mem guard: MemFree below %ldk -> drop_caches, now free=%ldk avail=%ldk cached=%ldk",
+                           th, freeb, avail, cached);
+                } else {
+                    always("mem guard: cannot write drop_caches (errno=%d)", errno);
+                }
+            }
+        }
+    }
+    if (last_log == 0 || now - last_log >= AIW_MEM_LOG_EVERY_MS) {
+        last_log = now;
+        aiw_mem_read(&avail, &freeb, &cached);
+        always("mem: free=%ldk avail=%ldk cached=%ldk", freeb, avail, cached);
+    }
+}
+
+static void aiw_oom_pin_tick(long long now)
+{    static long long last;
     DIR *d;
     struct dirent *e;
     size_t base = strlen(AIW_PIN_APP);

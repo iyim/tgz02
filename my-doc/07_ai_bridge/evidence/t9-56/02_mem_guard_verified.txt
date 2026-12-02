@@ -1,0 +1,18 @@
+# T9-56 内存守卫（MemFree 低于 120MB 时放 page cache）
+
+## 部署
+新 ai_worker md5 fb9ed22d9c35a21a9389941f92ef580d，重启后 /system/tgz02/bin/ai_worker 已是该版本，
+worker pid=1785。
+
+## 启动后的内存水位（每 5 分钟一行）
+[aiw] 2026-12-03T07:35:54 mem: free=171220k avail=518616k cached=357584k
+
+## 强制触发（把阈值临时抬到 500MB，验证机制）
+[aiw] 2026-12-03T07:36:54 mem guard: MemFree below 500000k -> drop_caches, now free=371316k avail=540984k cached=191096k
+[aiw] 2026-12-03T07:37:24 mem guard: MemFree below 500000k -> drop_caches, now free=371372k avail=546104k cached=197448k
+
+效果：MemFree 171MB -> 371MB（+200MB），Cached 357MB -> 191MB。
+
+## oom pin 仍生效
+com.tgz02.voice          adj=0    （桌面在前台时 AMS 自己给 0）
+com.tgz02.voice:backend  adj=100  （我们钉的）
