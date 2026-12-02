@@ -1,0 +1,1 @@
+12-02 22:18:55.910 27873 27873 I T925MUSIC: onTrimMemory level=15 -> cover cache evicted

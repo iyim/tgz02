@@ -1,0 +1,18 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 280119590 Realtime: 280130354
+
+Total PSS by process:
+     97,900K: com.alibaba.ailabs.genie.smartapp:core (pid 3395)
+     63,102K: com.alibaba.ailabs.genie.smartapp (pid 3327)
+     40,377K: system (pid 671)
+     33,593K: com.alibaba.ailabs.genie.smartapp:business (pid 3368)
+     29,428K: com.tgz02.voice (pid 24379 / activities)
+     26,491K: com.topjohnwu.magisk:root:0 (pid 24901)
+     21,454K: com.topjohnwu.magisk (pid 24871)
+     19,458K: com.android.systemui (pid 3893)
+     19,400K: com.google.android.inputmethod.pinyin (pid 24438)
+     19,016K: surfaceflinger (pid 320)
+     13,342K: android.process.acore (pid 24463)
+     11,401K: com.android.settings:SettingsProvider (pid 3615)
+      8,750K: camerahalserver (pid 362)
+      8,381K: com.tgz02.voice:backend (pid 24394)

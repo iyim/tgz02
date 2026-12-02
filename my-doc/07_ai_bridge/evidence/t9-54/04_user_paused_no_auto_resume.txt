@@ -1,0 +1,4 @@
+12-02 22:16:42.961 27508 27508 I T925MUSIC: cmd=pause arg=x vol=-1
+12-02 22:16:43.001 27508 27508 I T925MUSIC: paused (user): was_playing=1 gate[idle arms=0 resumes=0]
+12-02 22:16:46.859 27670 27670 I T925MUSIC: restored queue: 28 tracks, index=0 playing=0 pos=52231
+12-02 22:16:46.860 27670 27670 I T925MUSIC: service created vol=35 (volume owned by the factory, T9-36) loop=1 shuffle=1

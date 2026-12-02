@@ -12,8 +12,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.tgz02.voice"
-    android:versionCode="43"
-    android:versionName="1.13.28">
+    android:versionCode="49"
+    android:versionName="1.13.34">
 
     <!-- T9-16锛氳嚜鏈夐椆閽熸墍闇€鏉冮檺锛堝叏閮ㄤ负鏅€氭潈闄愶紝鏃犻渶鐢ㄦ埛鎺堟潈寮圭獥锛?-->
     <uses-permission android:name="android.permission.SCHEDULE_ALARM" />
@@ -32,6 +32,9 @@
     <!-- T9-25锛氬師鐢熸挱鏀惧櫒銆傚墠鍙版湇鍔′繚娲?+ 鎭㈠琚師鍘傛挱鎶ュ帇浣庣殑濯掍綋闊抽噺 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- T9-53: English tutor. Runtime-granted on API 27; the device also has
+         persist.sys.audio.ali_mic_mute, which forces the mic silent while set to 1. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="27" />
 
@@ -63,6 +66,11 @@
 
         <!-- T9-UI-02: the four secondary top pages (Views inside, no new activities per skill) -->
         <activity android:name=".SkillsHomeActivity"  android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <!-- T9-53: English tutor (push-to-talk). Landscape-locked like every other page;
+             the microphone lives only while the finger is down, so no service is needed. -->
+        <activity android:name=".EnglishActivity" android:exported="false"
+            android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".MemoryCenterActivity" android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />

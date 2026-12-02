@@ -1,0 +1,10 @@
+12-02 22:19:24.981   671   824 I ActivityManager: Process com.tgz02.voice (pid 27873) has died: prcp FGS 
+12-02 22:19:24.981   671   824 W ActivityManager: Scheduling restart of crashed service com.tgz02.voice/.MusicService in 1000ms
+12-02 22:19:24.981   671   824 W ActivityManager: Scheduling restart of crashed service com.tgz02.voice/.FloatingBackService in 11000ms
+12-02 22:19:25.368 28154 28154 I T925MUSIC: restored queue: 28 tracks, index=0 playing=1 pos=43324
+12-02 22:19:25.370 28154 28154 I T925MUSIC: service created vol=35 (volume owned by the factory, T9-36) loop=1 shuffle=1
+12-02 22:19:25.370 28154 28154 I T925MUSIC: auto-resume after kill: index=0 pos=43324 title=黄昏
+12-02 22:19:25.371 28154 28154 I T925MUSIC: resolve try #1: index=0 title=黄昏 hold_for_focus=0 gate[idle arms=0 resumes=0]
+12-02 22:19:25.991 28154 28154 I T925MUSIC: resume seek 43324ms on 黄昏
+12-02 22:19:25.991 28154 28154 I T925MUSIC: track switch -> index=0 title=黄昏 quality=128 hold_for_focus=0 gate[idle arms=0 resumes=0]
+12-02 22:19:26.237 28154 28154 I T925MUSIC: playing: 黄昏 dur=349273ms gate[idle arms=0 resumes=0]

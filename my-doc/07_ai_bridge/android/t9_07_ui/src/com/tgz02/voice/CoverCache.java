@@ -46,6 +46,15 @@ final class CoverCache {
         return url == null ? null : MEM.get(url);
     }
 
+    /**
+     * T9-53：系统内存吃紧时把这 12MB 的封面缓存直接扔掉。
+     * 本机是 1GB 的电视盒子，厂商语音栈常驻约 195MB，LMK 在 critical 压力下
+     * 会把前台服务（adj 200）也一起回收 —— 能省一点是一点。
+     */
+    static void trim() {
+        try { MEM.evictAll(); } catch (Throwable ignored) { }
+    }
+
     static void load(final Context ctx, final String url, final int maxPx, final Callback cb) {
         if (url == null || url.length() == 0) {
             if (cb != null) cb.onCover(url, null);

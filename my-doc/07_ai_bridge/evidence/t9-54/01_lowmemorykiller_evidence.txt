@@ -1,0 +1,26 @@
+12-02 22:04:01.731   318   318 I lowmemorykiller: Event upgraded to critical. memory pressure:49.
+12-02 22:04:01.731   318   318 I lowmemorykiller: Killing 'com.tgz02.voice' (23957), uid 10071, adj 200
+12-02 22:04:01.731   318   318 I lowmemorykiller:    to free 16900kB because system is under critical memory pressure oom_adj 0
+12-02 22:04:01.865   671  2535 I ActivityManager: Process com.tgz02.voice (pid 23957) has died: prcp FGS 
+12-02 22:04:01.866   671  2535 I am_proc_died: [0,23957,com.tgz02.voice,200,4]
+12-02 22:04:01.881   671  2535 W ActivityManager: Scheduling restart of crashed service com.tgz02.voice/.MusicService in 1000ms
+12-02 22:04:01.881   671  2535 W ActivityManager: Scheduling restart of crashed service com.tgz02.voice/.FloatingBackService in 10999ms
+12-02 22:04:04.328   318   318 I lowmemorykiller: Event upgraded to critical. memory pressure:49.
+12-02 22:04:04.329   318   318 I lowmemorykiller: Killing 'com.tgz02.voice:backend' (3269), uid 10071, adj 200
+12-02 22:04:04.329   318   318 I lowmemorykiller:    to free 10764kB because system is under critical memory pressure oom_adj 0
+12-02 22:04:04.344   671  2535 I ActivityManager: Process com.tgz02.voice:backend (pid 3269) has died: prcp FGS 
+12-02 22:04:04.347   671  2535 I am_proc_died: [0,3269,com.tgz02.voice:backend,200,4]
+12-02 22:04:04.355   671  2535 W ActivityManager: Scheduling restart of crashed service com.tgz02.voice/.BackendService in 1000ms
+12-02 22:04:04.358   318   318 I lowmemorykiller: Event upgraded to critical. memory pressure:49.
+12-02 22:04:04.359   318   318 I lowmemorykiller: Killing 'com.google.android.inputmethod.pinyin' (3763), uid 10030, adj 200
+12-02 22:04:04.359   318   318 I lowmemorykiller:    to free 15236kB because system is under critical memory pressure oom_adj 0
+12-02 22:04:04.381   318   318 I lowmemorykiller: Event upgraded to critical. memory pressure:49.
+12-02 22:04:04.382   318   318 I lowmemorykiller: Killing 'com.tgz02.voice' (24349), uid 10071, adj 200
+12-02 22:04:04.382   318   318 I lowmemorykiller:    to free 35500kB because system is under critical memory pressure oom_adj 0
+12-02 22:04:04.391   671 19434 I ActivityManager: Process com.google.android.inputmethod.pinyin (pid 3763) has died: prcp IMPB
+12-02 22:04:04.391   671 19434 I am_proc_died: [0,3763,com.google.android.inputmethod.pinyin,200,7]
+12-02 22:04:04.391   671 19434 W ActivityManager: Scheduling restart of crashed service com.google.android.inputmethod.pinyin/.PinyinIME in 10964ms
+12-02 22:04:04.481   671   824 I ActivityManager: Process com.tgz02.voice (pid 24349) has died: prcp FGS 
+12-02 22:04:04.481   671   824 I am_proc_died: [0,24349,com.tgz02.voice,200,4]
+12-02 22:04:04.481   671   824 W ActivityManager: Scheduling restart of crashed service com.tgz02.voice/.MusicService in 20874ms
+12-02 22:04:04.482   671   824 W ActivityManager: Scheduling restart of crashed service com.tgz02.voice/.FloatingBackService in 43996ms

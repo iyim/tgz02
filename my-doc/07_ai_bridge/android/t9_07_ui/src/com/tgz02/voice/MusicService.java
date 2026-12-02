@@ -115,6 +115,13 @@ public final class MusicService extends Service
     private int loopMode = LOOP_ALL;
     private boolean shuffle;
     private long pendingSeekMs = -1;
+    /* T9-53：进程被 LMK 杀掉后，恢复时要知道"当时在不在播、播到哪了" */
+    private boolean restoreWasPlaying;
+    private long restorePosMs;
+    /** 恢复后自动续播用的 seek 位置（playAt 成功时才落进 pendingSeekMs） */
+    private long autoSeekMs = -1;
+    /** 播放期间每 15s 存一次进度，被杀后才能接上 */
+    private static final long SAVE_EVERY_MS = 15000L;
     private AudioManager am;
     private MediaSession session;
     private NotificationManager nm;
@@ -258,7 +265,32 @@ public final class MusicService extends Service
         restoreQueue();
         Log.i(TAG, "service created vol=" + volumeNow() + " (volume owned by the factory, T9-36)"
                 + " loop=" + loopMode + " shuffle=" + (shuffle ? 1 : 0));
+
+        /* T9-53：被 LMK 杀掉后系统会重启本服务（START_STICKY）。上次在播就接着播，
+         * 否则用户听到的就是"音乐莫名其妙停了"。 */
+        if (restoreWasPlaying && index >= 0 && index < queue.size()) {
+            Music.Track t = queue.get(index);
+            Log.i(TAG, "auto-resume after kill: index=" + index + " pos=" + restorePosMs
+                    + " title=" + (t == null ? "?" : t.title()));
+            Tgz02App.appendDiag(this, "music=auto-resume index=" + index + " pos=" + restorePosMs);
+            autoSeekMs = restorePosMs;
+            restoreWasPlaying = false;
+            playAt(index);
+        }
+        /* 播放期间定时存进度（被杀后最多回退 15s） */
+        main.removeCallbacks(saveTick);
+        main.postDelayed(saveTick, SAVE_EVERY_MS);
     }
+
+    /** T9-53：每 15s 把队列+进度写一次，只写正在播的时候 */
+    private final Runnable saveTick = new Runnable() {
+        public void run() {
+            if (playing) {
+                persistQueue();
+                main.postDelayed(this, SAVE_EVERY_MS);
+            }
+        }
+    };
 
     @Override public int onStartCommand(Intent intent, int flags, int startId)
     {
@@ -279,6 +311,10 @@ public final class MusicService extends Service
         /* T9-38 rule 4: nothing may come back to life after the service is gone */
         resumeGate.disarm();
         startPaused = false;
+        /* T9-53：正常退出（用户点停/主动 stop）要把 playing=false 落盘，
+         * 否则下一次进程重启会被误判成"上次在播"而自动放起来。 */
+        main.removeCallbacks(saveTick);
+        persistQueue();
         if (resumeWatch != null) { resumeWatch.interrupt(); resumeWatch = null; }
         destroyPlayer();
         abandonFocus();
@@ -951,6 +987,12 @@ public final class MusicService extends Service
                         prepared = false;
                         playing = false;
                         pendingSeekMs = -1;
+                        if (autoSeekMs > 0) {
+                            /* T9-53：从上次被杀的位置接着放 */
+                            pendingSeekMs = autoSeekMs;
+                            Log.i(TAG, "resume seek " + autoSeekMs + "ms on " + t.title());
+                            autoSeekMs = -1;
+                        }
                         Log.i(TAG, "track switch -> index=" + at + " title=" + t.title()
                                 + " quality=" + (got.quality == null ? "" : got.quality)
                                 + " hold_for_focus=" + (holdForFocus ? 1 : 0)
@@ -1158,6 +1200,19 @@ public final class MusicService extends Service
             catch (Throwable ignored) { }
         }
         next(true);
+    }
+
+    /**
+     * T9-53：系统内存吃紧（LMK 之前的最后提醒）——把封面缓存扔掉，尽量别成为下一个被回收的。
+     * 实测本机在 critical 压力下连 adj 200 的前台服务都会杀，省 12MB 有实际意义。
+     */
+    @Override public void onTrimMemory(int level)
+    {
+        super.onTrimMemory(level);
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            CoverCache.trim();
+            Log.i(TAG, "onTrimMemory level=" + level + " -> cover cache evicted");
+        }
     }
 
     public boolean onError(MediaPlayer p, int what, int extra)
@@ -1500,6 +1555,9 @@ public final class MusicService extends Service
                 o.put("index", Math.max(0, index - from));
             }
             o.put("queue", arr);
+            /* T9-53：被杀之后要靠这两项把播放接回去 */
+            o.put("playing", playing);
+            o.put("pos", positionMs());
             getSharedPreferences("music", MODE_PRIVATE).edit()
                     .putString("queue", o.toString()).apply();
         } catch (Throwable ignored) { }
@@ -1522,7 +1580,10 @@ public final class MusicService extends Service
                 }
                 index = Math.max(0, Math.min(queue.size() - 1, o.optInt("index", 0)));
             }
-            Log.i(TAG, "restored queue: " + queue.size() + " tracks, index=" + index);
+            restoreWasPlaying = o.optBoolean("playing", false);
+            restorePosMs = o.optLong("pos", 0);
+            Log.i(TAG, "restored queue: " + queue.size() + " tracks, index=" + index
+                    + " playing=" + (restoreWasPlaying ? 1 : 0) + " pos=" + restorePosMs);
         } catch (Throwable t) {
             Log.w(TAG, "restoreQueue: " + t);
         }
