@@ -1,0 +1,22 @@
+# T9-55 为什么"占内存不大"还是会被杀：lmkd 看的是 adj，不是体积
+
+## 这台机器的 lmk 配置（2026-12-02 22:3x）
+/sys/module/lowmemorykiller/parameters/minfree = 0,0,0,0,0,0     <- 内核 LMK 驱动是关的
+/sys/module/lowmemorykiller/parameters/adj     = 0,0,0,0,0,0
+ro.config.low_ram = true                                          <- 1GB 机器按低内存档跑
+/system/bin/lmkd 在跑（pid 318）-> 杀人是用户态 lmkd 按 adj 选的
+
+## 杀谁：先按 adj 分档，档内再比 oom_score（≈内存量）
+杀之前的实测值（同一时刻）：
+  com.tgz02.voice                    adj=200   score≈250   <- 前台服务档，最优先被点
+  com.tgz02.voice:backend            adj=200   score=231
+  com.android.systemui               adj=100   score=164
+  genie.smartapp                     adj=100   score=178
+  genie.smartapp:core                adj=100   score=197
+
+结论：我们 adj 200 比 systemui/genie 的 100 高一档，lmkd 从大到小扫，先到我们这里；
+      "只占 35MB" 只影响同档内的顺序，跨档完全不起作用。
+
+## 为什么我们会掉到 200
+屏幕关掉以后 Activity 不在前台，只剩前台服务 -> AMS 给 PERCEPTIBLE_APP(200)；
+真正受保护的是 adj 0/100 的前台可见进程。而且我们有两个进程都在这档（主进程 + :backend）。

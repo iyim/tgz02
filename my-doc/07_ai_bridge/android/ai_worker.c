@@ -40,6 +40,7 @@
 #include "worker_util.h"
 
 #include <errno.h>
+#include <dirent.h>      /* T9-55: scan /proc for our own pids to pin oom_score_adj */
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -47,6 +48,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>      /* T9-24: fork/execl for "open" requests */
+
+/* T9-55: defined next to t6b_worker_run(), but called from the command loop above it */
+static void aiw_oom_pin_tick(long long now);
 
 #ifdef _WIN32
 #  include <fcntl.h>
@@ -4300,6 +4304,8 @@ static int worker_loop(t6b_worker *w, const char **exit_reason)
         aiw_text_turn(w);
         /* T9-07: refresh the UI status snapshot (throttled inside; no-op when disabled) */
         aiw_ui_publish_status(w, 0);
+        /* T9-55: keep our own processes out of lmkd's first pick (needs root; no-op otherwise) */
+        aiw_oom_pin_tick(wu_now_ms());
 
         if (rc == 0) {
             if (w->cfg.idle_exit_ms > 0 && wu_now_ms() - w->last_activity_ms >= w->cfg.idle_exit_ms) {
@@ -4631,6 +4637,76 @@ static void status_init_failure(t6b_worker *w, const char *reason, const char *d
     err[0] = '\0';
     if (t6b_status_write(&w->st, w->status_path, err, sizeof(err)) != 0)
         always("status write failed: %s", err);
+}
+
+/* ---------------- T9-55: memory priority pin ----------------
+ * This box is 985MB with ro.config.low_ram=true and the vendor voice stack keeps
+ * ~195MB resident, so lmkd reaches "critical" and reaps adj=200 foreground
+ * services - including this launcher (measured 2026-12-02 22:04, twice in 3s).
+ *
+ * Root can rewrite /proc/<pid>/oom_score_adj. Pinning the launcher and its
+ * :backend process to ADJ_VISIBLE (100) puts them in the same tier as systemui /
+ * genie; inside one tier lmkd picks by oom_score (~ RSS), so the fat vendor
+ * stack goes first instead of us. The value is re-asserted every 5s because
+ * ActivityManager rewrites it on process-state changes.
+ */
+#define AIW_OOM_PIN_ADJ        100
+#define AIW_OOM_PIN_EVERY_MS   5000LL
+#define AIW_PIN_APP            "com.tgz02.voice"
+
+static int aiw_pin_one(const char *pid, const char *tag)
+{
+    char path[64], buf[16];
+    int cur;
+    FILE *f;
+
+    snprintf(path, sizeof(path), "/proc/%s/oom_score_adj", pid);
+    f = fopen(path, "r");
+    if (f == NULL) return 0;
+    if (fgets(buf, sizeof(buf), f) == NULL) { fclose(f); return 0; }
+    fclose(f);
+    cur = atoi(buf);
+    if (cur <= AIW_OOM_PIN_ADJ) return 0;          /* already important enough */
+    f = fopen(path, "w");
+    if (f == NULL) {
+        always("oom pin: cannot open %s for write (errno=%d)", path, errno);
+        return -1;
+    }
+    fprintf(f, "%d\n", AIW_OOM_PIN_ADJ);
+    fclose(f);
+    always("oom pin: %s pid=%s adj %d -> %d", tag, pid, cur, AIW_OOM_PIN_ADJ);
+    return 1;
+}
+
+static void aiw_oom_pin_tick(long long now)
+{
+    static long long last;
+    DIR *d;
+    struct dirent *e;
+    size_t base = strlen(AIW_PIN_APP);
+
+    if (last != 0 && now - last < AIW_OOM_PIN_EVERY_MS) return;
+    last = now;
+    d = opendir("/proc");
+    if (d == NULL) return;
+    while ((e = readdir(d)) != NULL) {
+        char p[64], cmd[128];
+        size_t n;
+        FILE *f;
+
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        snprintf(p, sizeof(p), "/proc/%s/cmdline", e->d_name);
+        f = fopen(p, "r");
+        if (f == NULL) continue;
+        n = fread(cmd, 1, sizeof(cmd) - 1, f);
+        fclose(f);
+        if (n == 0) continue;
+        cmd[n] = '\0';
+        if (strncmp(cmd, AIW_PIN_APP, base) != 0) continue;
+        if (cmd[base] == '\0') (void)aiw_pin_one(e->d_name, "ui");
+        else if (strcmp(cmd + base, ":backend") == 0) (void)aiw_pin_one(e->d_name, "backend");
+    }
+    closedir(d);
 }
 
 int t6b_worker_run(const t6b_config *c, t6b_status *out)

@@ -1,0 +1,7 @@
+# 钉住之后音乐仍正常（2026-12-02 22:40:5x，重启后）
+== 播放中：我们的进程优先级
+ui adj=100 score=167
+== 音乐状态
+22:40:54.718 resolve try #1: index=0 title=黄昏
+22:40:55.317 track switch -> index=0 title=黄昏 quality=128
+22:40:55.522 playing: 黄昏 dur=349273ms
