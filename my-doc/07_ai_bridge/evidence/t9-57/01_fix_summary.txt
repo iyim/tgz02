@@ -1,0 +1,17 @@
+# T9-57 落盘标志修正 + 进程重启后自动续播（1.13.35 / versionCode 50）
+
+## 旧代码为什么"重启后不续播"
+1) persistQueue() 落盘用的是瞬间的 `playing`：切歌时 playing 会先置 false（等 onPrepared 才 start），
+   所以文件里经常写着 playing=false + pos≈0 —— 12-03 07:28 那次就是 `restored queue ... playing=0 pos=1070`。
+2) saveTick 只在"这一拍正在播"时重排自己；一旦某一拍处于暂停（比如原厂抢焦点），它就此永久停摆，
+   之后再也没人更新进度。
+3) resumeInternal() 恢复播放后没有落盘，文件还停留在暂停态。
+4) 整机被 LMK 回收后，AMS 只重启了 Activity（桌面），MusicService 根本没被拉起 —— 连 restore 都不会发生。
+
+## 改法
+- 新增 wantPlaying（"用户要它响"的意图）：切歌/开始播/恢复都置 true；只有用户暂停、用户停止、三连失败放弃才置 false；
+- persistQueue() 落盘 wantPlaying 而不是 playing；
+- saveTick 每 15s 无条件重排，wantPlaying 为真时写盘；
+- resumeInternal() 与 stop 命令都落一次盘；
+- Tgz02App.onCreate()：落盘状态说"在播"且 MusicService 没活着 -> startForegroundService 把它拉起来续播；
+- bootstrap.log 里加了 `music=resume requested on app start` / `music=auto-resume index=.. pos=..`。

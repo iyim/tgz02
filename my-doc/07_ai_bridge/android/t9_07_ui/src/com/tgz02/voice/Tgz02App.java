@@ -77,6 +77,22 @@ public class Tgz02App extends Application {
             Log.w(TAG, "cannot start back ball: " + t);
             appendDiag(this, "backball=start failed " + t);
         }
+
+        /* T9-57: 12-03 07:28 / 08:02 两次整机回收之后，AMS 只重启了 Activity（桌面），
+         * MusicService 没被拉起 —— 结果既没恢复队列也没续播。这里补一刀：
+         * 落盘状态说"当时在播"，就把播放服务拉起来，让它自己 restore + 续播。 */
+        try {
+            if (!MusicService.alive() && MusicService.shouldResumeOnStart(this)) {
+                Intent mi = new Intent(this, MusicService.class);
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(mi);
+                else startService(mi);
+                Log.i(TAG, "music service start requested (resume after kill)");
+                appendDiag(this, "music=resume requested on app start");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "cannot start music service for resume: " + t);
+            appendDiag(this, "music=resume start failed " + t);
+        }
     }
 
     /** the process name as the kernel sees it; no permission needed, works on 8.1 (API 15+) */

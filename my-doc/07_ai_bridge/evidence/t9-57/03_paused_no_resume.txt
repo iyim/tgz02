@@ -1,0 +1,6 @@
+## 实测四：用户自己暂停后被杀，必须不续播
+22:26:43 cmd=pause arg=x
+22:26:43 paused (user): was_playing=1
+落盘: playing=false
+kill -9 后: 12-03 12:26:46.629 restored queue: 28 tracks, index=0 playing=0 pos=45185
+（没有 auto-resume，也没有 playing: 行）

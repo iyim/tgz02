@@ -1,0 +1,14 @@
+## 实测一：播放中 kill -9（12-03 12:25）
+播放中落盘: playing=true pos=0
+kill -9 24283
+12-03 12:25:56.987 25424 I T925MUSIC: restored queue: 28 tracks, index=0 playing=1 pos=0
+12-03 12:25:56.990 25424 I T925MUSIC: auto-resume after kill: index=0 pos=0 title=黄昏
+12-03 12:25:57.682 25424 I T925MUSIC: playing: 黄昏 dur=349273ms
+
+## 实测二：20 秒后进度确实在推进（saveTick 存活）
+pos=44096
+
+## 实测三：桌面进程先起来时把播放服务拉起来
+2026-12-03 12:25:56.677 proc=com.tgz02.voice action=ui (DataService get + backend start)
+2026-12-03 12:25:56.739 music=resume requested on app start
+2026-12-03 12:25:56.997 music=auto-resume index=0 pos=0

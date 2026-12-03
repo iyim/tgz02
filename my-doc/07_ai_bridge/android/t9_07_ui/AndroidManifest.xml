@@ -12,8 +12,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.tgz02.voice"
-    android:versionCode="49"
-    android:versionName="1.13.34">
+    android:versionCode="50"
+    android:versionName="1.13.35">
 
     <!-- T9-16锛氳嚜鏈夐椆閽熸墍闇€鏉冮檺锛堝叏閮ㄤ负鏅€氭潈闄愶紝鏃犻渶鐢ㄦ埛鎺堟潈寮圭獥锛?-->
     <uses-permission android:name="android.permission.SCHEDULE_ALARM" />

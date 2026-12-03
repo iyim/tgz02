@@ -122,6 +122,13 @@ public final class MusicService extends Service
     private long autoSeekMs = -1;
     /** 播放期间每 15s 存一次进度，被杀后才能接上 */
     private static final long SAVE_EVERY_MS = 15000L;
+    /**
+     * T9-57：「用户要它响」这个意图，和"此刻 MediaPlayer 在不在响"是两件事。
+     * 切歌瞬间 playing 会短暂为 false（要等 onPrepared），拿 playing 落盘就会出现
+     * "被杀时其实在播，恢复出来却是暂停"——实测 12-03 07:28 就是这样（playing=0 pos=1070）。
+     * 落盘一律用这个字段：用户暂停/停止才置 false，焦点暂让、切歌都保持 true。
+     */
+    private volatile boolean wantPlaying;
     private AudioManager am;
     private MediaSession session;
     private NotificationManager nm;
@@ -132,6 +139,22 @@ public final class MusicService extends Service
 
     /** true when the engine is alive (a UI may show real state) */
     static boolean alive() { return INSTANCE != null; }
+
+    /**
+     * T9-57: does the persisted state ask for playback to continue?
+     * On 12-03 07:28 / 08:02 the system reaped everything and AMS restarted only the
+     * activity (launcher); MusicService was never started, so nothing was restored.
+     */
+    static boolean shouldResumeOnStart(Context c) {
+        try {
+            String raw = c.getSharedPreferences("music", Context.MODE_PRIVATE)
+                    .getString("queue", "");
+            if (raw == null || raw.length() == 0) return false;
+            return new org.json.JSONObject(raw).optBoolean("playing", false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     static void addUi(Ui u) { if (u != null) UIS.add(u); }
 
@@ -285,10 +308,10 @@ public final class MusicService extends Service
     /** T9-53：每 15s 把队列+进度写一次，只写正在播的时候 */
     private final Runnable saveTick = new Runnable() {
         public void run() {
-            if (playing) {
-                persistQueue();
-                main.postDelayed(this, SAVE_EVERY_MS);
-            }
+            /* T9-57: always reschedule -- the old version stopped forever after the first
+             * tick that happened while paused, and from then on nothing was persisted. */
+            if (wantPlaying) persistQueue();
+            main.postDelayed(this, SAVE_EVERY_MS);
         }
     };
 
@@ -348,6 +371,8 @@ public final class MusicService extends Service
             /* T9-38: an explicit stop ends the whole story, including any pending resume */
             resumeGate.disarm();
             startPaused = false;
+            wantPlaying = false;         /* T9-57: explicit stop means do not resume */
+            persistQueue();
             stopSelf();
         } else if ("probe".equals(cmd)) {
             probe(arg);                    /* T9-41: 诊断用：逐个解析前 N 个搜索结果的直链 */
@@ -936,6 +961,7 @@ public final class MusicService extends Service
         if (attempt == 0) {
             startPaused = holdForFocus;
             if (!holdForFocus) resumeGate.disarm();
+            wantPlaying = true;          /* T9-57: a track switch still means "play it" */
         }
         synchronized (lock) {
             if (at < 0 || at >= queue.size()) { startPaused = false; return; }
@@ -1146,6 +1172,7 @@ public final class MusicService extends Service
         requestFocus();
         p.start();
         playing = true;
+        wantPlaying = true;              /* T9-57 */
         Music.Track t = currentTrack();
         qualityTag = qualityOf(t);
         Log.i(TAG, "playing: " + (t == null ? "?" : t.title()) + " dur=" + p.getDuration() + "ms"
@@ -1181,6 +1208,7 @@ public final class MusicService extends Service
         Log.w(TAG, "skip after failure #" + consecutiveFailures);
         if (consecutiveFailures >= 3) {
             consecutiveFailures = 0;
+            wantPlaying = false;         /* T9-57: giving up means do not auto-resume later */
             errorText = "这几首都放不了，换个歌单调调";
             releasePlayer();
             playing = false;
@@ -1282,6 +1310,7 @@ public final class MusicService extends Service
         updateSession(false);
         updateNotification();
         notifyUi();
+        if ("user".equals(why)) wantPlaying = false;   /* T9-57: only a user pause clears it */
         saveQueue();
         Log.i(TAG, "paused (" + why + "): was_playing=" + (was ? 1 : 0)
                 + " gate[" + resumeGate.describe() + "]");
@@ -1299,6 +1328,8 @@ public final class MusicService extends Service
         if (mp != null && prepared) {
             if (playing) { notifyUi(); return; }          /* T9-38 rule 5: never start twice */
             try { requestFocus(); mp.start(); playing = true; } catch (Throwable ignored) { }
+            wantPlaying = true;          /* T9-57: a resume must be persisted too */
+            persistQueue();
             updateSession(true);
             updateNotification();
             notifyUi();
@@ -1556,7 +1587,7 @@ public final class MusicService extends Service
             }
             o.put("queue", arr);
             /* T9-53：被杀之后要靠这两项把播放接回去 */
-            o.put("playing", playing);
+            o.put("playing", wantPlaying);   /* T9-57: persist the intent, not the transient state */
             o.put("pos", positionMs());
             getSharedPreferences("music", MODE_PRIVATE).edit()
                     .putString("queue", o.toString()).apply();
