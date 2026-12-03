@@ -1,0 +1,19 @@
+## 随机开：连点四次，起点互不相同
+mine start index=7/32  shuffle=1   -> 播放中
+mine start index=31/32 shuffle=1   -> Scarborough Fair
+mine start index=25/32 shuffle=1   -> 紫色烟花
+mine start index=11/32 shuffle=1   -> 天地龙鳞
+
+## 装完 1.13.37 再连点三次（含"不与上次重复"规则）
+mine start index=3/32  shuffle=1
+mine start index=10/32 shuffle=1
+mine start index=2/32  shuffle=1
+
+## 随机关：接着上一次的下一个
+mine start index=12/32 shuffle=0
+mine start index=13/32 shuffle=0
+
+## 当前播放（22:15）
+mine start index=20/32 shuffle=1
+playing: 分手在那个秋天 dur=257236ms
+音量 Current: 2 (speaker): 10

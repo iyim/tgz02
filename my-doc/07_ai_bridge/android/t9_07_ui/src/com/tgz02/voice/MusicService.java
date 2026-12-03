@@ -129,6 +129,8 @@ public final class MusicService extends Service
      * 落盘一律用这个字段：用户暂停/停止才置 false，焦点暂让、切歌都保持 true。
      */
     private volatile boolean wantPlaying;
+    /** T9-58：当前队列是否来自"我的喜欢/收藏"歌单；是的话记住放到第几首 */
+    private volatile String mineGcid = "";
     private AudioManager am;
     private MediaSession session;
     private NotificationManager nm;
@@ -428,6 +430,7 @@ public final class MusicService extends Service
     /** 旧行为：搜什么、把整批结果排进队列（playlist_anchor=0 时使用） */
     void playBySearch(final String kw, final boolean queueAll)
     {
+        mineGcid = "";
         resolving = true;
         errorText = "";
         notifyUi();
@@ -618,7 +621,28 @@ public final class MusicService extends Service
                         }
                         Log.i(TAG, "mine playlist -> " + hit.name + " gcid=" + hit.gcid
                                 + " tracks=" + tracks.size() + " kind=" + kind);
-                        playList(tracks, 0);
+                        /* T9-58: 不要每次都从第 1 首开始。随机开着就随机起点
+                         * （与"随机播放"的语义一致），没开随机就接着上次的下一个放。 */
+                        int n = tracks.size();
+                        int start;
+                        int prev = getSharedPreferences("music", MODE_PRIVATE)
+                                .getInt("mine_index", -1);
+                        if (shuffle) {
+                            start = n <= 1 ? 0 : (int) (Math.random() * n);
+                            /* T9-58: 连着两次点同一份歌单时，别又落在同一首上 */
+                            if (n > 1 && start == prev) start = (start + 1) % n;
+                        } else {
+                            String g = getSharedPreferences("music", MODE_PRIVATE)
+                                    .getString("mine_gcid", "");
+                            start = (g.equals(hit.gcid) && prev >= 0 && prev + 1 < n) ? prev + 1 : 0;
+                        }
+                        mineGcid = hit.gcid;
+                        getSharedPreferences("music", MODE_PRIVATE).edit()
+                                .putString("mine_gcid", hit.gcid)
+                                .putInt("mine_index", start).apply();
+                        Log.i(TAG, "mine start index=" + start + "/" + n
+                                + " shuffle=" + (shuffle ? 1 : 0));
+                        playList(tracks, start);
                     }
                 });
             }
@@ -659,6 +683,7 @@ public final class MusicService extends Service
      */
     void playAnchored(final String kw)
     {
+        mineGcid = "";
         resolving = true;
         errorText = "";
         notifyUi();
@@ -871,6 +896,7 @@ public final class MusicService extends Service
     /** "播放我喜欢的歌单": match a cloud playlist by name, then queue it whole */
     void playPlaylist(final String name)
     {
+        mineGcid = "";
         resolving = true;
         notifyUi();
         io.execute(new Runnable() {
@@ -1006,6 +1032,10 @@ public final class MusicService extends Service
                         }
                         /* 到这里才真正切歌：索引、界面、播放器一起换 */
                         synchronized (lock) { index = at; }
+                        if (mineGcid.length() > 0) {
+                            getSharedPreferences("music", MODE_PRIVATE).edit()
+                                    .putString("mine_gcid", mineGcid).putInt("mine_index", at).apply();
+                        }
                         resolving = false;
                         lrc = lyr;
                         resolvedQuality = got.quality;

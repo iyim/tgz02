@@ -1,0 +1,11 @@
+# T9-58 "我的喜欢"每次从第一首开始 -> 随机/续播起点（1.13.37 / versionCode 52）
+
+## 旧行为
+MusicService.playMine() 里固定 playList(tracks, 0)：每次都从歌单第 1 首开始。
+
+## 改法
+- 随机开着（默认用户口径）-> 起点取随机；并且"如果随机到的正是上一次的起点，就顺延一首"，
+  保证连着点两次不会还是同一首；
+- 随机关着 -> 记住这份歌单上次放到第几首（prefs mine_gcid / mine_index），从"下一首"继续；
+- 换歌单时 mine_gcid 重置，避免串味儿；
+- 日志加一行：mine start index=<x>/<n> shuffle=<0|1>。
