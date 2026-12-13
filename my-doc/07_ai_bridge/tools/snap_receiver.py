@@ -15,6 +15,7 @@
 
 import argparse
 import os
+import re
 import sys
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -55,8 +56,16 @@ class Handler(BaseHTTPRequestHandler):
         if n <= 0:
             return self._reject(400, "empty body")
 
-        os.makedirs(ARGS.dir, exist_ok=True)
-        path = os.path.join(ARGS.dir, name)
+        # T9-62: 按天分子目录（默认 <dir>/YYYY-MM-DD/，--flat 可关掉）
+        outdir = ARGS.dir
+        if not ARGS.flat:
+            day = datetime.now().strftime("%Y-%m-%d")
+            m = re.match(r"(\d{4})(\d{2})(\d{2})-", name)
+            if m:
+                day = "%s-%s-%s" % (m.group(1), m.group(2), m.group(3))
+            outdir = os.path.join(ARGS.dir, day)
+        os.makedirs(outdir, exist_ok=True)
+        path = os.path.join(outdir, name)
         tmp = path + ".part"
         left = n
         with open(tmp, "wb") as f:
@@ -113,6 +122,7 @@ def main():
     p.add_argument("--port", type=int, default=8849)
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--token", default="", help="和设备 cam.conf 里的 token 一致；留空不校验")
+    p.add_argument("--flat", action="store_true", help="不按天分子目录，全部平铺在 --dir 下")
     p.add_argument("--verbose", action="store_true")
     ARGS = p.parse_args()
 
