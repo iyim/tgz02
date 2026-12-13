@@ -1,0 +1,20 @@
+# T9-59 相机能力实测（2026-12-13）
+
+pm list features:
+  android.hardware.camera / camera.any / camera.front      <- 只有前摄
+
+dumpsys media.camera:
+  Number of camera devices: 1
+  Active Camera Clients: []                                 <- 采集时无占用
+  picture-size-values: 320x240,640x368,640x480,1024x768,1280x720,1280x768,1280x960,1600x896,1600x1200
+  preferred-preview-size-for-video: 1920x1088
+
+Camera service events log:
+  12-13 15:23:07 DISCONNECT device 0 client for package com.alibaba.ailabs.ar.monitor (PID 1099)
+  12-13 15:23:06 CONNECT   device 0 client for package com.alibaba.ailabs.ar.monitor (PID 1099)
+  12-13 15:22:44 CONNECT   device 0 client for package com.alibaba.ailabs.ar.monitor (PID 1099)
+  （厂商只在开机/人脸相关时短暂连一下，之后相机空闲）
+
+权限：com.tgz02.voice 原本没有 CAMERA；本 ROM 的 pm/cmd package 都没有 grant 子命令，
+      改用 adb install -r -g 安装，dumpsys 确认 android.permission.CAMERA: granted=true
+存储：/data 1.8G，可用约 632MB -> 本地只留 100 张，上传成功即删

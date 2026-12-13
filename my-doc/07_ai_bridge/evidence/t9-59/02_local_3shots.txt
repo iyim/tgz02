@@ -1,0 +1,6 @@
+## 本地连拍（10 秒一张，共 3 张，640x480）
+15:32:01.670 snap ok 20261213-153201.jpg bytes=95337 took=3ms
+15:32:12.347 snap ok 20261213-153212.jpg bytes=95119 took=1ms
+15:32:23.028 snap ok 20261213-153223.jpg bytes=94646 took=2ms
+15:32:33.074 limit reached (3), stop
+（同时段 dumpsys 里没有出现相机 Activity，也没有取景画面）

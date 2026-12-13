@@ -160,7 +160,16 @@ $srcFiles = @(
     "src\com\tgz02\voice\KgClient.java",
     "src\com\tgz02\voice\VipCheckin.java",
     "src\com\tgz02\voice\BackAccessibilityService.java",
-    "src\com\tgz02\voice\FloatingBackService.java"
+    "src\com\tgz02\voice\FloatingBackService.java",
+    # T9-53: English tutor (push-to-talk). Ws = okhttp wrapper, Audio* = capture/playback,
+    # EngConfig reads files/english.conf, EnglishTutor is the state machine, EnglishActivity the page.
+    "src\com\tgz02\voice\Ws.java",
+    "src\com\tgz02\voice\AudioCapture.java",
+    "src\com\tgz02\voice\AudioPlayer.java",
+    "src\com\tgz02\voice\EngConfig.java",
+    "src\com\tgz02\voice\EnglishTutor.java",
+    "src\com\tgz02\voice\EnglishActivity.java",
+    "src\com\tgz02\voice\CameraSnapService.java"
 ) | ForEach-Object { Join-Path $here $_ }
 foreach ($f in $srcFiles) { if (-not (Test-Path $f)) { throw "missing source $f" } }
 if ($Test) {

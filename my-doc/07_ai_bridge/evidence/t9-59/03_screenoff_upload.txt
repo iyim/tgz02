@@ -1,0 +1,10 @@
+## 熄屏 + 上传（15 秒一张，共 4 张）
+dumpsys power: mWakefulness=Asleep    <- 全程息屏
+15:38:13.188 snap ok 20261213-153813.jpg bytes=90844 took=2ms
+15:38:13.285 upload ok 20261213-153813.jpg code=200
+15:38:28.886 snap ok 20261213-153828.jpg bytes=90769 took=2ms
+15:38:28.993 upload ok 20261213-153828.jpg code=200
+15:38:44.565 snap ok 20261213-153844.jpg bytes=90792 took=2ms
+15:38:44.661 upload ok 20261213-153844.jpg code=200
+15:38:59.614 limit reached (4), stop
+设备本地 snaps/ 目录: total 0   <- 上传成功后已删除

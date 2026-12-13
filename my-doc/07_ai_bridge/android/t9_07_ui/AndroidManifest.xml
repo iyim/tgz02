@@ -12,8 +12,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.tgz02.voice"
-    android:versionCode="52"
-    android:versionName="1.13.37">
+    android:versionCode="54"
+    android:versionName="1.13.39">
 
     <!-- T9-16锛氳嚜鏈夐椆閽熸墍闇€鏉冮檺锛堝叏閮ㄤ负鏅€氭潈闄愶紝鏃犻渶鐢ㄦ埛鎺堟潈寮圭獥锛?-->
     <uses-permission android:name="android.permission.SCHEDULE_ALARM" />
@@ -23,6 +23,10 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <!-- T9-49锛氭偓娴繑鍥炵悆銆傛湰鏈烘病鏈夊鑸爮锛屽墠鍙?App 鍚冩帀瑙︽懜鏃跺彧鑳介潬杩欎釜鐞冨彂 BACK -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- T9-59: periodic background snapshot (Camera2 + ImageReader, no preview) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <!-- T9-16 R6锛氳鍙?/sdcard/Alarms 閲岀敤鎴疯嚜鏀剧殑閾冨０鏂囦欢锛堝嵄闄╂潈闄愶紝杩愯鏈熺敵璇凤級 -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <!-- T9-18锛氬簲鐢ㄧ鐞嗛暱鎸夊嵏杞斤紝闇€瑕佸悜绯荤粺鍙戣捣 ACTION_DELETE锛堟櫘閫氭潈闄愶級 -->
@@ -110,6 +114,8 @@
         <!-- T9-49锛氭病鏈夊鑸爮鐨勬満鍣ㄤ笂琛ヤ竴涓Е鎽稿彲鐢ㄧ殑杩斿洖鍏ュ彛銆?             FloatingBackService = 鏈€涓婂眰灏忓渾鐞冿紙鐐?BACK锛岄暱鎸?HOME锛屽彲鎷栧姩锛夛紱
              BackAccessibilityService = 鍙€熸棤闅滅鐨?performGlobalAction 鍙戝叏灞€鎸夐敭锛?             涓嶈闃呬换浣曚簨浠讹紙杩愯鏃?setServiceInfo锛屽伐绋嬫病鏈?res/ 鏍戯級銆?-->
         <service android:name=".FloatingBackService" android:exported="false" />
+        <!-- T9-59: 定时后台拍照（前台服务 + Camera2 ImageReader） -->
+        <service android:name=".CameraSnapService" android:exported="false" />
         <service
             android:name=".BackAccessibilityService"
             android:exported="true"
