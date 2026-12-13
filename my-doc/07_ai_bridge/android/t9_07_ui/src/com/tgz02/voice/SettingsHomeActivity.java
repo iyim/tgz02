@@ -43,6 +43,45 @@ public class SettingsHomeActivity extends V3Shell {
     static final int[] SLEEP_MS = { 30000, 60000, 120000, 300000, 600000, 1200000, 1800000, Integer.MAX_VALUE };
     static final String[] SLEEP_LABEL = { "30 秒", "1 分钟", "2 分钟", "5 分钟", "10 分钟", "20 分钟", "30 分钟", "永不" };
 
+    /* T9-61：定时拍照的间隔选项（秒，写 cam.conf 的 interval） */
+    static final int[] CAM_SEC = { 10, 30, 60, 300, 600, 1800 };
+    static final String[] CAM_LABEL = { "10 秒", "30 秒", "1 分钟", "5 分钟", "10 分钟", "30 分钟" };
+
+    private int camNow()
+    {
+        return CameraSnapService.confInt(this, "interval", 30);
+    }
+
+    private String camLabel()
+    {
+        int cur = camNow();
+        for (int i = 0; i < CAM_SEC.length; i++) if (CAM_SEC[i] == cur) return CAM_LABEL[i];
+        return cur + " 秒";
+    }
+
+    /** 拍照间隔选择：改完立刻重启服务让新值生效 */
+    private void pickInterval()
+    {
+        final int cur = camNow();
+        int checked = 1;
+        for (int i = 0; i < CAM_SEC.length; i++) if (CAM_SEC[i] == cur) checked = i;
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+                .setTitle("拍照间隔")
+                .setSingleChoiceItems(CAM_LABEL, checked,
+                        new android.content.DialogInterface.OnClickListener() {
+                            public void onClick(android.content.DialogInterface d, int which) {
+                                d.dismiss();
+                                CameraSnapService.setConf(SettingsHomeActivity.this,
+                                        "interval", String.valueOf(CAM_SEC[which]));
+                                CameraSnapService.restart(SettingsHomeActivity.this);
+                                toast("拍照间隔：" + CAM_LABEL[which]);
+                                recreate();
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private int sleepNow()
     {
         try {
@@ -250,6 +289,40 @@ public class SettingsHomeActivity extends V3Shell {
                 s.present ? Ui4.ok(this) : Ui4.err(this)));
         dc.addView(sr);
         devWrap.addView(dc);
+
+        /* T9-61: 定时拍照（后台每 N 秒一张，拍完上传电脑）——开关和间隔都在这里改 */
+        LinearLayout camWrap = new LinearLayout(this);
+        camWrap.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams cwp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cwp.topMargin = Ui4.dp(this, 10);
+        content.addView(camWrap, cwp);
+        addLabel(camWrap, 0, "相机");
+        LinearLayout cc = Ui4.card(this);
+        LinearLayout camLine = new LinearLayout(this);
+        camLine.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams clp1 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp1.rightMargin = Ui4.dp(this, 8);
+        final boolean[] camOn = { CameraSnapService.autoStart(this) };
+        LinearLayout camRow = groupRow(0, "定时拍照", "每 " + camLabel() + " 一张");
+        camRow.addView(Ui4.toggle(this, camOn, new Runnable() {
+            public void run() {
+                CameraSnapService.setConf(SettingsHomeActivity.this, "auto_start", camOn[0] ? "1" : "0");
+                CameraSnapService.apply(SettingsHomeActivity.this);
+                toast(camOn[0] ? "定时拍照：开（每 " + camLabel() + "）" : "定时拍照：关");
+            }
+        }));
+        camLine.addView(camRow, clp1);
+        LinearLayout ivr = groupRow(0, "拍照间隔", "越大越省电");
+        ivr.addView(Ui4.text(this, camLabel() + "  ›", Ui4.T_BODY_SM, Ui4.text2(this)));
+        ivr.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { pickInterval(); }
+        });
+        camLine.addView(ivr, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        cc.addView(camLine);
+        camWrap.addView(cc);
 
         LinearLayout note = Ui4.banner(this,
                 "这里只放配置；记忆在「记忆中心」，技能开关在各技能详情页",

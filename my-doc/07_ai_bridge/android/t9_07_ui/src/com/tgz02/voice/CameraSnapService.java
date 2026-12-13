@@ -98,6 +98,7 @@ public class CameraSnapService extends Service {
         wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tgz02:camsnap");
         wl.setReferenceCounted(false);
         buildChannel();
+        INSTANCE = this;
         Log.i(TAG, "service created");
     }
 
@@ -109,6 +110,10 @@ public class CameraSnapService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        /* T9-61: 没有显式 extra 时按 cam.conf 走（设置页写的就是这份配置） */
+        intervalSec = Math.max(5, confInt(this, "interval", DEFAULT_INTERVAL));
+        width = Math.max(160, confInt(this, "width", DEFAULT_W));
+        height = Math.max(120, confInt(this, "height", DEFAULT_H));
         if (it != null) {
             if (it.hasExtra("interval")) intervalSec = Math.max(5, it.getIntExtra("interval", DEFAULT_INTERVAL));
             if (it.hasExtra("limit")) limit = Math.max(0, it.getIntExtra("limit", 0));
@@ -130,6 +135,7 @@ public class CameraSnapService extends Service {
         closeAll();
         release();
         Log.i(TAG, "service destroyed; shots=" + shots + " fails=" + fails);
+        INSTANCE = null;
         if (camThread != null) camThread.quitSafely();
         super.onDestroy();
     }
@@ -302,6 +308,72 @@ public class CameraSnapService extends Service {
     }
 
     /* ------------------------------------------------------------------ 自启 */
+
+    private static volatile CameraSnapService INSTANCE;
+
+    /** 服务是否在跑（设置页显示状态用） */
+    static boolean running() { return INSTANCE != null; }
+
+    /** T9-61：设置页改配置用——保留 cam.conf 里其它键，只改这一项 */
+    static void setConf(Context c, String key, String val)
+    {
+        try {
+            File f = new File(c.getFilesDir(), "cam.conf");
+            java.util.LinkedHashMap<String, String> map = new java.util.LinkedHashMap<String, String>();
+            if (f.exists()) {
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f));
+                try {
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        String s = line.trim();
+                        if (s.length() == 0 || s.startsWith("#")) continue;
+                        int eq = s.indexOf('=');
+                        if (eq <= 0) continue;
+                        map.put(s.substring(0, eq).trim(), s.substring(eq + 1).trim());
+                    }
+                } finally { r.close(); }
+            }
+            map.put(key, val);
+            StringBuilder sb = new StringBuilder();
+            for (String k : map.keySet()) sb.append(k).append('=').append(map.get(k)).append('\n');
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(f, false);
+            try { fos.write(sb.toString().getBytes("UTF-8")); } finally { fos.close(); }
+            Log.i(TAG, "conf set " + key + "=" + val);
+        } catch (Throwable t) {
+            Log.w(TAG, "setConf: " + t);
+        }
+    }
+
+    /** 按 cam.conf 决定起/停（设置页开关直接调它） */
+    static void apply(Context c)
+    {
+        try {
+            Intent i = new Intent(c, CameraSnapService.class);
+            if (autoStart(c)) {
+                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+                else c.startService(i);
+            } else {
+                c.stopService(i);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "apply: " + t);
+        }
+    }
+
+    /** 改了间隔：在跑就重启一次让新值生效 */
+    static void restart(Context c)
+    {
+        try {
+            c.stopService(new Intent(c, CameraSnapService.class));
+            if (autoStart(c)) {
+                Intent i = new Intent(c, CameraSnapService.class);
+                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+                else c.startService(i);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "restart: " + t);
+        }
+    }
 
     /** T9-60：cam.conf 里 auto_start=1 时，进程一起来就自动开拍（开机即生效） */
     static boolean autoStart(Context c)

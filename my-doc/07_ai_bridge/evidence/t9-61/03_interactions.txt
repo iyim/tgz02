@@ -1,0 +1,37 @@
+# T9-61 设置页里的「定时拍照」开关与间隔（1.13.41 / versionCode 56）
+
+## UI
+设置 → 相机 卡片（在「设备」下面，向下滚一屏可见）：
+  定时拍照  [开关]        每 30 秒一张
+  拍照间隔  越大越省电     30 秒 ›
+
+点「拍照间隔」弹出单选项：10 秒 / 30 秒 / 1 分钟 / 5 分钟 / 10 分钟 / 30 分钟。
+
+## 交互实测（15:58-15:59）
+1) 间隔改成 10 秒
+   conf set interval=10
+   service destroyed; shots=3 fails=0
+   service created / start interval=10s limit=0 size=640x480
+   snap ok 20261213-155820.jpg / upload ok code=200
+
+2) 开关关掉
+   conf set auto_start=0
+   service destroyed; shots=5 fails=0
+   （cam.conf: auto_start=0）
+
+3) 开关打开
+   conf set auto_start=1
+   start interval=10s limit=0 size=640x480
+   snap ok 20261213-155928.jpg / upload ok code=200
+
+4) 间隔改回 30 秒
+   conf set interval=30 -> 服务重启 -> start interval=30s
+   snap ok 20261213-155936.jpg / upload ok code=200
+
+## 落盘格式（cam.conf，设置页只改对应的那一行，其它键保留）
+auto_start=1
+interval=30
+width=640
+height=480
+upload_url=http://192.168.1.5:8849/snap
+token=58344693635084a9c3b4cc1b
