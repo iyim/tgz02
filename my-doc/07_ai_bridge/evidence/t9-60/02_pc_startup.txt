@@ -1,0 +1,18 @@
+## 电脑侧启动项
+
+%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\tg-snap-receiver.cmd
+
+内容：
+@echo off
+set PY=C:\Program Files\Python311\pythonw.exe
+set SCRIPT=D:\tgz02\OS\system\my-doc\07_ai_bridge\tools\snap_receiver.py
+set DEST=D:\tgz02\snaps
+if not exist "%DEST%" mkdir "%DEST%"
+start "" "%PY%" "%SCRIPT%" --dir "%DEST%" --port 8849 --token 58344693635084a9c3b4cc1b
+
+验证：
+  GET http://127.0.0.1:8849/health -> "tg-snap receiver alive"
+  POST（带 X-Tg-Token）-> 200 ok，文件落到 D:\tgz02\snaps
+
+（踩坑：pythonw 下 sys.stdout/sys.stderr 是 None，原先的 print/write 会抛异常导致
+  "Empty reply from server"；已在 snap_receiver.py 里把日志写入包 try/except。）

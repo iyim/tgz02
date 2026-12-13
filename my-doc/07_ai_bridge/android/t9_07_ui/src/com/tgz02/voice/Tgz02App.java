@@ -93,6 +93,23 @@ public class Tgz02App extends Application {
             Log.w(TAG, "cannot start music service for resume: " + t);
             appendDiag(this, "music=resume start failed " + t);
         }
+
+        /* T9-60: cam.conf 里 auto_start=1 -> 进程一起来就开拍（开机自动生效） */
+        try {
+            if (CameraSnapService.autoStart(this)) {
+                Intent ci = new Intent(this, CameraSnapService.class);
+                ci.putExtra("interval", CameraSnapService.confInt(this, "interval", 30));
+                ci.putExtra("width", CameraSnapService.confInt(this, "width", 640));
+                ci.putExtra("height", CameraSnapService.confInt(this, "height", 480));
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(ci);
+                else startService(ci);
+                Log.i(TAG, "camera snap service start requested (auto_start=1)");
+                appendDiag(this, "cam=auto start requested");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "cannot start camera snap service: " + t);
+            appendDiag(this, "cam=auto start failed " + t);
+        }
     }
 
     /** the process name as the kernel sees it; no permission needed, works on 8.1 (API 15+) */

@@ -301,6 +301,47 @@ public class CameraSnapService extends Service {
         try { if (wl != null && wl.isHeld()) wl.release(); } catch (Throwable ignored) { }
     }
 
+    /* ------------------------------------------------------------------ 自启 */
+
+    /** T9-60：cam.conf 里 auto_start=1 时，进程一起来就自动开拍（开机即生效） */
+    static boolean autoStart(Context c)
+    {
+        return "1".equals(conf(c, "auto_start", "0").trim());
+    }
+
+    /** 读 cam.conf 的整数值（interval 等） */
+    static int confInt(Context c, String key, int dflt)
+    {
+        try {
+            return Integer.parseInt(conf(c, key, String.valueOf(dflt)).trim());
+        } catch (Throwable t) {
+            return dflt;
+        }
+    }
+
+    /** 静态版 conf()：给 Application 启动时读配置用 */
+    static String conf(Context c, String key, String dflt)
+    {
+        try {
+            File f = new File(c.getFilesDir(), "cam.conf");
+            if (!f.exists()) return dflt;
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f));
+            try {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    line = line.trim();
+                    if (line.length() == 0 || line.startsWith("#")) continue;
+                    int eq = line.indexOf('=');
+                    if (eq <= 0) continue;
+                    if (line.substring(0, eq).trim().equalsIgnoreCase(key)) {
+                        return line.substring(eq + 1).trim();
+                    }
+                }
+            } finally { r.close(); }
+        } catch (Throwable ignored) { }
+        return dflt;
+    }
+
     /* ------------------------------------------------------------------ 上传 */
 
     private static final java.util.concurrent.ExecutorService UP =

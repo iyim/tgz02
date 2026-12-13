@@ -1,0 +1,18 @@
+# T9-60 开机自启：设备侧 + 电脑侧（2026-12-13）
+
+## 设备侧（cam.conf auto_start=1）
+模拟开机：kill -9 8428 之后
+2026-12-13 15:46:54.827 proc=com.tgz02.voice action=ui (DataService get + backend start)
+2026-12-13 15:46:54.900 cam=auto start requested
+12-13 15:46:55.146 T9CAM: service created
+12-13 15:46:55.151 T9CAM: start interval=30s limit=0 size=640x480
+12-13 15:46:57.348 T9CAM: snap ok 20261213-154657.jpg bytes=91141 took=3ms
+12-13 15:46:57.461 T9CAM: upload ok 20261213-154657.jpg code=200
+
+cam.conf:
+  auto_start=1
+  interval=30
+  width=640
+  height=480
+  upload_url=http://192.168.1.5:8849/snap
+  token=58344693635084a9c3b4cc1b

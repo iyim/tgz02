@@ -71,11 +71,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._reject(400, "short body")
         os.replace(tmp, path)
 
-        if ARGS.verbose:
-            print("[%s] %s  %d bytes" % (datetime.now().strftime("%H:%M:%S"), name, n))
-        else:
-            sys.stdout.write(".")
-            sys.stdout.flush()
+        # 日志输出：pythonw 下 sys.stdout 可能是 None，写失败不能影响响应
+        try:
+            if ARGS.verbose:
+                print("[%s] %s  %d bytes" % (datetime.now().strftime("%H:%M:%S"), name, n))
+            else:
+                sys.stdout.write(".")
+                sys.stdout.flush()
+        except Exception:
+            pass
 
         body = b"ok"
         self.send_response(200)
@@ -95,8 +99,11 @@ class Handler(BaseHTTPRequestHandler):
         self._reject(404, "not found")
 
     def log_message(self, fmt, *a):
-        if ARGS.verbose:
-            sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % a))
+        try:
+            if ARGS.verbose:
+                sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % a))
+        except Exception:
+            pass
 
 
 def main():
